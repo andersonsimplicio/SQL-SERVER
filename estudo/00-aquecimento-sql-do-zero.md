@@ -1,76 +1,83 @@
-# 00. Aquecimento SQL — Relembrando do Zero (Base para o Avançado)
+# 00. Aquecimento SQL — Relembrando do Zero (Sincronizado com o Podcast)
 
-Se faz bastante tempo que você não escreve SQL, **comece por aqui**. Este módulo reconstrói a base passo a passo usando exatamente as tabelas do nosso **Lab SQL Server** para que você possa testar tudo na prática e chegar seguro nos tópicos avançados.
-
----
-
-## 1. Como um Banco Relacional Funciona (em 2 minutos)
-
-Imagine uma coleção de **planilhas conectadas entre si**:
-- **Tabela** = uma planilha sobre um assunto (ex.: `Clientes`, `Pedidos`, `Produtos`).
-- **Linha (registro)** = um item individual (ex.: a cliente Ana Paula, ou o pedido `105`).
-- **Coluna (campo)** = uma característica daquele item (ex.: `Nome`, `Email`, `ValorTotal`).
-- **Chave Primária (`PK` — Primary Key)** = o "RG único" de cada linha (ex.: `ClienteId` na tabela `Clientes`; `PedidoId` na tabela `Pedidos`). Nunca se repete e nunca é vazia.
-- **Chave Estrangeira (`FK` — Foreign Key)** = uma coluna que aponta para a `PK` de outra tabela para ligá-las. Ex.: `Pedidos.ClienteId` aponta para `Clientes.ClienteId`.
-
-### Mapa das Tabelas do Nosso Laboratório
-```text
-Clientes (ClienteId PK, Nome, Email, Segmento, Estado, Ativo, DataCadastro)
-    │
-    └── 1 para N ──► Pedidos (PedidoId PK, ClienteId FK, DataPedido, Status, ValorTotal, Desconto, Canal)
-                         │
-                         ├── 1 para N ──► ItensPedido (ItemId PK, PedidoId FK, ProdutoId FK, Quantidade, PrecoAplicado)
-                         │                     └── N para 1 ──► Produtos (ProdutoId PK, SKU, Nome, Categoria, PrecoUnitario)
-                         │
-                         └── 1 para N ──► Pagamentos (PagamentoId PK, PedidoId FK, Metodo, StatusPagamento, ValorPago)
-```
-*(Também temos `LogsIntegracao` para treinar consultas de monitoramento de APIs.)*
+> **Como estudar este módulo:** Dê play no podcast **`00-aquecimento-sql-do-zero.mp3`** acima e acompanhe o texto. Você pode clicar em qualquer marcador **`[🎧 MM:SS]`** para pular o áudio direto para o trecho correspondente!
 
 ---
 
-## 2. Passo 1 — Lendo Dados: `SELECT`, `FROM`, `WHERE`, `ORDER BY` e `TOP`
+## Abertura: O Desastre da Campanha Milionária `[🎧 00:00]`
 
-Toda consulta de leitura segue um esqueleto simples:
+No início do episódio, os apresentadores trazem um caso real de mercado: uma empresa extraiu a lista de clientes para disparar uma campanha de cupom milionária. A consulta SQL rodou sem nenhum erro de sintaxe, o relatório ficou bonito — mas **3 clientes antigos que não compravam há algum tempo desapareceram silenciosamente da lista**.
+
+Esse é o perigo dos **erros silenciosos** ("mentiras bem embaladas") no SQL. Pular o Nível Zero para tentar ir direto a CTEs e Window Functions é como construir um **arranha-céu sobre areia movediça** `[🎧 01:51]`. Neste módulo você reconstrói toda a fundação (e no final resolvemos exatamente o que apagou aqueles 3 clientes!).
+
+---
+
+## 1. Anatomia de um Banco Relacional e Chaves (`PK` / `FK`) `[🎧 03:43]`
+
+Diferente de planilhas soltas onde tudo fica misturado na mesma aba, um banco relacional separa cada assunto em sua própria **tabela** (linhas = registros, colunas = campos) ligada por regras matemáticas rígidas `[🎧 05:01]`:
+
+- **Chave Primária (`PK` — Primary Key):** pense no **CPF único** de um cidadão, mas aplicado como uma "lei da física" — o banco rejeita qualquer duplicata ou valor vazio (ex.: `ClienteId` em `Clientes`, `PedidoId` em `Pedidos`).
+- **Chave Estrangeira (`FK` — Foreign Key):** funciona como o **endereço / fio condutor inquebrável** que aponta para a `PK` de outra tabela (ex.: `Pedidos.ClienteId` aponta para `Clientes.ClienteId`). Se o nome ou e-mail do cliente mudar, atualiza-se em um único lugar!
+
+### Lendo o Diagrama ER (Notação "Pé de Galinha" / *Crow's Foot*) `[🎧 07:08]`
+No diagrama abaixo, a linha reta com traços (`1`) saindo de `Clientes` e se abrindo em 3 pontas ("pé de galinha") com círculo (`0..N`) em `Pedidos` significa: **1 cliente pode realizar de 0 a N pedidos** (ou seja, existem clientes cadastrados que ainda têm `0` pedidos!):
+
+![Diagrama Entidade-Relacionamento (Pé de Galinha) das tabelas Clientes, Pedidos, Produtos, ItensPedido e Pagamentos](./img/Gemini_Generated_Image_8016a9aca9894c49.jpeg)
+
+*(Além dessas 5 tabelas clássicas, o laboratório inclui `LogsIntegracao` para praticar observabilidade de APIs.)*
+
+---
+
+## 2. O Esqueleto da Leitura (`SELECT`) e a Armadilha do `AND` / `OR` `[🎧 07:46]`
+
+Toda consulta de leitura segue um esqueleto direto — no SQL Server, `TOP N` evita puxar 1 milhão de registros só para espiar a tabela:
 
 ```sql
-SELECT TOP 5            -- 4) Quantas linhas mostrar (no SQL Server usamos TOP N)
-       ClienteId,       -- 3) Quais colunas mostrar
+SELECT TOP 5
+       ClienteId,
        Nome,
        Estado
-FROM Clientes           -- 1) De qual tabela ler
-WHERE Estado = 'SP'     -- 2) Quais linhas manter (filtro)
+FROM Clientes
+WHERE Estado IN ('SP', 'RJ', 'MG')
   AND Ativo = 1
-ORDER BY Nome ASC;      -- 5) Em qual ordem exibir (ASC = A-Z / menor-maior; DESC = maior-menor)
+ORDER BY Nome ASC;
 ```
 
-### Operadores mais usados no `WHERE`
-| Operador | Exemplo | Significado |
+### Operadores essenciais do `WHERE`
+| Operador | Exemplo | Destaque do Podcast |
 | :--- | :--- | :--- |
-| `=` e `<>` | `Status = 'PAGO'`, `Status <> 'CANCELADO'` | Igual / Diferente |
-| `>`, `>=`, `<`, `<=` | `ValorTotal >= 3000` | Comparação numérica ou de data |
-| `AND` / `OR` | `Estado = 'SP' OR Estado = 'RJ'` | Ambas verdadeiras / Pelo menos uma verdadeira |
-| `IN (...)` | `Estado IN ('SP', 'RJ', 'MG')` | Atalho limpo para vários `OR` |
-| `BETWEEN` | `ValorTotal BETWEEN 1000 AND 3000` | Faixa inclusiva (cuidado com datas com hora!) |
-| `LIKE` | `Nome LIKE 'Ana%'` | Busca por texto (`%` = qualquer sequência de caracteres) |
+| `=`, `<>`, `>`, `<` | `Status <> 'CANCELADO'` | Comparações exatas e de faixa |
+| `IN (...)` | `Estado IN ('SP', 'RJ', 'MG')` | Mais legível que vários `OR` e otimizado nativamente pelo motor |
+| `BETWEEN` | `ValorTotal BETWEEN 1000 AND 3000` | Faixa inclusiva (atenção com horários em datas!) |
+| `LIKE` com `%` | `Nome LIKE 'Ana%'` | Encontra **Ana Paula**, **Ana Maria**, etc. |
 
-> **Dica prática:** Quando misturar `AND` e `OR` no mesmo `WHERE`, use sempre parênteses: `WHERE Ativo = 1 AND (Estado = 'SP' OR Estado = 'RJ')`.
+### Armadilha de Precedência: `AND` vs. `OR` sem parênteses `[🎧 09:53]`
+Assim como na matemática escolar a multiplicação executa antes da adição, no SQL o **`AND` tem precedência absoluta sobre o `OR`**!
+
+```sql
+-- ❌ ERRO SILENCIOSO: traz ativos de SP + TODOS os clientes do RJ (até inativos/cancelados!)
+SELECT ClienteId, Nome, Estado, Ativo
+FROM Clientes
+WHERE Ativo = 1 AND Estado = 'SP' OR Estado = 'RJ';
+
+-- ✅ CORRETO: parênteses explícitos (ou usar Estado IN ('SP', 'RJ'))
+SELECT ClienteId, Nome, Estado, Ativo
+FROM Clientes
+WHERE Ativo = 1 AND (Estado = 'SP' OR Estado = 'RJ');
+```
 
 ---
 
-## 3. Passo 2 — Entendendo o `NULL` (onde a maioria tropeça!)
+## 3. O Fantasma do `NULL` e suas 3 Regras de Ouro `[🎧 11:56]`
 
-No SQL, **`NULL` NÃO é zero (`0`) e NÃO é texto vazio (`''`)**.
-`NULL` significa **"valor desconhecido / não informado"** (por exemplo, um cliente que não cadastrou e-mail ou um pedido sem desconto).
+No podcast, o `NULL` é explicado como uma **caixa misteriosa lacrada sobre a mesa** (`[🎧 12:50]`): dentro dela **não existe `R$ 0` nem espaço em branco** — a única resposta honesta é *"ninguém sabe"*.
 
-### As 3 regras de ouro do `NULL`
-1. **Nunca compare com `=` ou `<>`**: `WHERE Email = NULL` **não retorna nada**! Use sempre `IS NULL` ou `IS NOT NULL`:
+1. **Regra 1 — O "Buraco Negro" do `= NULL` (`[🎧 13:57]`):** `WHERE Email = NULL` não gera erro de sintaxe, mas engole tudo e devolve **0 linhas**. Sempre use **`IS NULL`** ou **`IS NOT NULL`**:
    ```sql
-   SELECT ClienteId, Nome
-   FROM Clientes
-   WHERE Email IS NULL;
+   SELECT ClienteId, Nome FROM Clientes WHERE Email IS NULL;
    ```
-2. **Qualquer conta com `NULL` vira `NULL`**: se um pedido tem `ValorTotal = 3200` e `Desconto = NULL`, fazer `ValorTotal - Desconto` resulta em **`NULL`**!
-3. **Substituindo `NULL` por um valor padrão**: no SQL Server usamos `ISNULL(coluna, padrao)` ou `COALESCE(coluna, padrao)`:
+2. **Regra 2 — Contaminação Matemática (`[🎧 14:28]`):** se um pedido custa **R$ 3.200** e `Desconto` é `NULL`, fazer `3200 - NULL` vira **`NULL`** — criando rombos silenciosos no fechamento mensal da receita!
+3. **Regra 3 — Tratamento com `ISNULL` / `COALESCE`:** substitua `NULL` por `0` apenas naquela conta:
    ```sql
    SELECT PedidoId,
           ValorTotal,
@@ -81,21 +88,16 @@ No SQL, **`NULL` NÃO é zero (`0`) e NÃO é texto vazio (`''`)**.
 
 ---
 
-## 4. Passo 3 — Resumindo Dados: `GROUP BY`, Agregações e `HAVING`
+## 4. Agregação (`GROUP BY`), Fichas na Mesa e `WHERE` vs. `HAVING` `[🎧 15:27]`
 
-Quando queremos **resumir** várias linhas em totais (ex.: "quanto vendemos por status?"), usamos funções de agregação:
-- `COUNT(*)` → conta quantas linhas existem.
-- `COUNT(coluna)` → conta apenas linhas onde aquela coluna **não é `NULL`**.
-- `SUM(coluna)` → soma valores (ignora `NULL`).
-- `AVG(coluna)` → média (ignora `NULL`).
-- `MIN(coluna)` / `MAX(coluna)` → menor / maior valor.
+Funções como `COUNT(col)`, `SUM`, `AVG`, `MIN` e `MAX` **ignoram `NULL`** — a grande exceção é **`COUNT(*)`**, que conta a existência física da linha inteira.
 
-### Analogia das "Pilhas" para entender `GROUP BY` e `HAVING`
-Imagine as linhas de `Pedidos` como fichas de papel em cima de uma mesa:
-1. **`WHERE`** = antes de tudo, você joga fora as fichas que não interessam (ex.: só fichas de 2026).
-2. **`GROUP BY Status`** = você separa as fichas restantes em **pilhas** — uma pilha para `'PAGO'`, uma para `'PENDENTE'`, uma para `'CANCELADO'`.
-3. **`SELECT Status, COUNT(*), SUM(ValorTotal)`** = você conta quantas fichas há em cada pilha e soma os valores de cada pilha.
-4. **`HAVING COUNT(*) > 2`** = agora você olha para as pilhas prontas e descarta as pilhas pequenas (mantém só pilhas com mais de 2 pedidos).
+### Analogia das Fichas de Papel na Mesa `[🎧 16:12]`
+Imagine os pedidos como milhares de fichas espalhadas numa mesa enorme:
+1. **`WHERE`** faz a varredura inicial descartando fichas brutas (ex.: pedidos do ano passado) — ele sofre de "miopia" e **não enxerga totais**.
+2. **`GROUP BY Status`** arrasta e empilha as fichas em montinhos (*PAGO*, *PENDENTE*, *CANCELADO*).
+3. **`SELECT`** conta e soma cada pilha (ex.: pilha *PAGO* = 50 fichas, soma R$ 10.000).
+4. **`HAVING`** atua **sobre a pilha já pronta** no final (ex.: descarta a pilha de *PENDENTE* por ter menos fichas que o mínimo pedido pelo gerente).
 
 ```sql
 SELECT Status,
@@ -107,31 +109,20 @@ HAVING COUNT(*) > 2
 ORDER BY SomaTotal DESC;
 ```
 
-> **Regra obrigatória do `GROUP BY`:** toda coluna que aparece no `SELECT` **fora** de uma função de agregação (`COUNT`, `SUM`, `AVG`, `MIN`, `MAX`) precisa estar listada no `GROUP BY`.
+> **Regra Sintática de Ferro do `GROUP BY`:** toda coluna que aparece no `SELECT` fora de uma função de agregação (`COUNT`, `SUM`, `AVG`, `MIN`, `MAX`) precisa estar obrigatoriamente listada no `GROUP BY`.
 
 ---
 
-## 5. Passo 4 — Juntando Tabelas: `INNER JOIN` vs `LEFT JOIN`
+## 5. `INNER JOIN` vs. `LEFT JOIN` — Resolvendo o Mistério da Campanha `[🎧 18:32]`
 
-Na tabela `Pedidos` existe apenas `ClienteId = 1`, mas o **nome** do cliente está na tabela `Clientes`. Para trazer os dois juntos, usamos `JOIN` ligando a chave estrangeira à chave primária!
+Por que aqueles 3 clientes sumiram na história da abertura? Porque o analista usou **`INNER JOIN`** por hábito! Veja a diferença visual abaixo (e use aliases curtos como `c` para `Clientes` e `p` para `Pedidos`):
 
-### `INNER JOIN` (só quem tem par dos dois lados)
-Retorna apenas os pedidos cujo cliente existe (e apenas clientes que fizeram pedidos):
-```sql
-SELECT p.PedidoId,
-       c.Nome AS NomeCliente,
-       p.DataPedido,
-       p.ValorTotal
-FROM Pedidos p
-INNER JOIN Clientes c ON c.ClienteId = p.ClienteId
-ORDER BY p.PedidoId;
-```
-*(Repare nos apelidos curtos `p` para `Pedidos` e `c` para `Clientes` — deixam a query limpa e evitam ambiguidade quando duas tabelas têm colunas com o mesmo nome.)*
+![Guia Visual de JOINs em SQL Server: INNER JOIN, LEFT JOIN, Anti-Join e pegadinha WHERE vs ON](./img/01-sql-joins-visual.jpg)
 
-### `LEFT JOIN` (mantém TODOS da tabela da esquerda!)
-No nosso banco, os clientes **6 (Felipe)**, **8 (Henrique)** e **10 (João Pedro)** nunca fizeram pedido.
-- Com `INNER JOIN`, eles **desaparecem** do resultado.
-- Com `LEFT JOIN`, **todos os 10 clientes aparecem**; para quem não tem pedido, as colunas de `Pedidos` vêm como `NULL`:
+No nosso laboratório com **10 clientes** (`[🎧 19:38]`):
+- Os clientes de ID **6 (Felipe)**, **8 (Henrique)** e **10 (João Pedro)** têm cadastro, mas **nunca fizeram um pedido**.
+- Com **`INNER JOIN`**, eles simplesmente **somem** do relatório (exige par nos dois lados).
+- Com **`LEFT JOIN`** + `COUNT(p.PedidoId)` (que ignora o `NULL` da tabela direita), o relatório mostra com honestidade: **Felipe — 0 pedidos**:
 
 ```sql
 SELECT c.ClienteId,
@@ -142,15 +133,14 @@ LEFT JOIN Pedidos p ON p.ClienteId = c.ClienteId
 GROUP BY c.ClienteId, c.Nome
 ORDER BY c.ClienteId;
 ```
-> **Veja a mágica:** `COUNT(p.PedidoId)` ignora `NULL`, então os clientes 6, 8 e 10 mostram **`0`** em vez de desaparecerem!
 
 ---
 
-## 6. Mini-Simulação Prática (Faça Agora Antes do Avançado!)
+## 6. Mão na Massa no Laboratório (15 a 20 minutos) `[🎧 21:06]`
 
-Antes de abrir o Módulo 1, faça este aquecimento rápido de **15 a 20 minutos**:
-1. Vá na aba **Lab SQL Server** e resolva os **6 desafios da Trilha de Aquecimento** (do `Aquecimento 1` ao `Aquecimento 6`).
-2. Não tenha pressa: clique em **Executar Query** quantas vezes quiser para explorar os dados, ver os `NULL`s destacados em amarelo e olhar o resultado real antes de clicar em **Validar Desafio**.
-3. Em seguida, vá na aba **Simulado Quiz**, selecione **`Nível 0: Aquecimento SQL — Fundamentos (8 questões)`** em *Modo Estudo* e valide se todos os conceitos básicos ficaram sólidos.
+Como reforçado no final do episódio, a teoria entrega o **mapa da mina**, mas a fluência nasce no teclado:
+1. Vá na aba **Lab SQL Server** e resolva os **6 desafios da Trilha 1 (Aquecimento SQL)**.
+2. Provoque erros de propósito (teste `= NULL`, tire o `GROUP BY`, compare `INNER` vs `LEFT JOIN`) e observe os **`NULL`s destacados em amarelo** na tabela de resultados.
+3. Depois, valide sua base no **Simulado Quiz → Nível 0: Aquecimento SQL (8 questões)**.
 
-Quando completar os 6 desafios de Aquecimento e o Quiz Nível 0, você terá todo o **arcabouço** pronto para avançar com segurança para CTEs, Window Functions, Planos de Execução, Índices e APIs!
+> **Reflexão final do episódio `[🎧 21:50]`:** leve a "honestidade brutal" do SQL para além do código — cheque os "parênteses lógicos" antes de concluir, aceite declarar um honesto `NULL` quando não souber um fato, e evite fazer "`INNER JOIN`s mentais" ligando fatos sem conexão real.

@@ -1,186 +1,142 @@
-# 01. SQL Server — Consultas Intermediárias e Avançadas
+# 01. SQL Server — Consultas e Otimização (Sincronizado com o Podcast)
 
-Agora que você relembrou `SELECT`, `WHERE`, `NULL`, `GROUP BY`, `HAVING` e `JOIN` no **Módulo 0**, vamos construir as habilidades intermediárias e avançadas que mais caem em entrevistas de SQL Server: **ordem lógica**, **armadilhas de `LEFT JOIN`/`NULL`**, **Subqueries**, **CTEs (`WITH`)** e **Funções de Janela (`OVER`)**.
-
----
-
-## 1. A Ordem Lógica de Execução (o segredo para entender qualquer erro SQL)
-
-Nós escrevemos `SELECT` no começo, mas o SQL Server **processa** a query nesta ordem:
-
-```text
-1. FROM / JOIN          -> Junta as tabelas
-2. WHERE                -> Filtra linhas individuais
-3. GROUP BY             -> Separa em grupos ("pilhas")
-4. HAVING               -> Filtra grupos já somados/contados
-5. SELECT (+ Window Fn) -> Calcula colunas, aliases e ROW_NUMBER() / SUM() OVER()
-6. DISTINCT             -> Remove duplicatas
-7. ORDER BY             -> Ordena o resultado final
-8. TOP / OFFSET-FETCH   -> Limita quantas linhas devolver
-```
-
-### 3 consequências práticas que caem em entrevista
-1. **Alias criado no `SELECT` não existe no `WHERE`** (o `WHERE` roda no passo 2; o alias nasce no passo 5), mas funciona no `ORDER BY` (passo 7).
-2. **`ROW_NUMBER()` não pode ir no `WHERE`** (nasce no passo 5). Para filtrar `rn = 1`, embrulhamos a query em uma **CTE** ou subquery e filtramos fora!
-3. **Filtro da tabela direita no `WHERE` destrói o `LEFT JOIN`** (veja a seguir).
+> **Como estudar este módulo:** Dê play no podcast **`01-sql-server-consultas.mp3`** (16m55s) acima e acompanhe o texto. Clique nos marcadores **`[🎧 MM:SS]`** para saltar direto para cada explicação do áudio!
 
 ---
 
-## 2. `LEFT JOIN` sem Armadilhas e Anti-Join Seguro
+## Abertura: A Cozinha Fora de Ordem `[🎧 00:00]`
 
-### O erro mais comum de `LEFT JOIN`
-Suponha que queremos **todos os clientes** e quantos pedidos **`PAGO`** cada um fez (mostrando `0` para quem não tem pedido pago):
+Imagine chegar a um restaurante, fazer seu pedido, e o chef decidir preparar a **sobremesa primeiro**, escolher os pratos de cerâmica e **só no final** tirar o papelzinho do bolso para ler qual era o prato principal! Parece absurdo — mas é exatamente assim que o motor relacional do SQL Server processa suas instruções por baixo dos panos.
+
+Entender essa mecânica encerra a fase de "digitar código e cruzar os dedos" e coloca você no nível de quem projeta queries seguras para entrevistas e produção.
+
+---
+
+## 1. Ordem Sintática vs. Ordem Lógica de Execução `[🎧 01:34]`
+
+Nós escrevemos `SELECT` no topo da query, mas o `SELECT` fica esperando "num limbo" — como o **título de um livro que a editora só lê depois de revisar todos os capítulos** (`[🎧 02:05]`). O motor processa nesta ordem real:
+
+![Ordem Lógica de Execução do SQL e comparação visual entre GROUP BY e Funções de Janela OVER()](./img/02-sql-ordem-logica-window.jpg)
+
+### O Paradoxo Temporal do Alias e do `ROW_NUMBER()` `[🎧 02:49]`
+- Criar `ValorTotal AS total` no **`SELECT` (passo 5)** e tentar filtrar `WHERE total > 1000` no **`WHERE` (passo 2)** quebra a query: no passo 2 esse apelido ainda nem nasceu!
+- O mesmo vale para **`ROW_NUMBER()`**: funções de janela só existem no passo 5 (`SELECT`). Para filtrar `rn = 1`, precisamos encapsular a consulta em uma **CTE** ou subquery para reiniciar a ordem lógica.
+
+---
+
+## 2. A "Armadilha Invisível" do `LEFT JOIN` `[🎧 03:49]`
+
+O erro mais traiçoeiro em relatórios corporativos acontece quando você busca **todos os clientes** (`LEFT JOIN Pedidos`) e coloca `WHERE p.Status = 'PAGO'`:
+
+![Guia Visual de JOINs em SQL Server: INNER JOIN, LEFT JOIN, Anti-Join e pegadinha WHERE vs ON](./img/01-sql-joins-visual.jpg)
+
+Para clientes sem pedido, `p.Status` chega no `WHERE` como `NULL`. Como `NULL = 'PAGO'` resulta em *UNKNOWN* (falso), o motor elimina esses clientes silenciosamente e transforma seu `LEFT JOIN` em um `INNER JOIN` **sem exibir nenhum erro na tela**!
 
 ```sql
--- ERRADO: o WHERE roda DEPOIS do LEFT JOIN.
--- Para clientes sem pedido, p.Status é NULL -> NULL = 'PAGO' é falso -> o cliente some!
-SELECT c.Nome, COUNT(p.PedidoId) AS QtdPagos
-FROM Clientes c
-LEFT JOIN Pedidos p ON p.ClienteId = c.ClienteId
-WHERE p.Status = 'PAGO'
-GROUP BY c.Nome;
-
--- CORRETO: coloque a condição da tabela direita dentro do ON!
-SELECT c.Nome, COUNT(p.PedidoId) AS QtdPagos
+-- ✅ CORRETO: filtre a tabela direita dentro da cláusula ON!
+SELECT c.ClienteId, c.Nome, COUNT(p.PedidoId) AS QtdPagos
 FROM Clientes c
 LEFT JOIN Pedidos p
   ON p.ClienteId = c.ClienteId
  AND p.Status = 'PAGO'
-GROUP BY c.Nome;
+GROUP BY c.ClienteId, c.Nome;
 ```
 
-### Anti-Join: como encontrar quem NÃO está na outra tabela
-Pergunta clássica: *"Liste os clientes que nunca fizeram pedido."*
+---
+
+## 3. Anti-Joins e a "Armadilha Mortal" do `NOT IN` `[🎧 05:38]`
+
+Na **Lógica de Três Valores** (*Three-Valued Logic*: `TRUE`, `FALSE`, `UNKNOWN`), perguntar `ClienteId NOT IN (1, 2, NULL)` equivale a:
+`ClienteId <> 1 AND ClienteId <> 2 AND ClienteId <> NULL`.
+
+Como `ClienteId <> NULL` é `UNKNOWN`, toda a cadeia `AND` colapsa para `UNKNOWN` e a consulta inteira retorna **zero linhas**!
 
 ```sql
--- JEITO SEGURO 1: LEFT JOIN + IS NULL
-SELECT c.ClienteId, c.Nome
-FROM Clientes c
-LEFT JOIN Pedidos p ON p.ClienteId = c.ClienteId
-WHERE p.PedidoId IS NULL;
-
--- JEITO SEGURO 2: NOT EXISTS
+-- ✅ SEGUROS CONTRA NULL: NOT EXISTS ou LEFT JOIN + IS NULL
 SELECT c.ClienteId, c.Nome
 FROM Clientes c
 WHERE NOT EXISTS (
     SELECT 1 FROM Pedidos p WHERE p.ClienteId = c.ClienteId
 );
-
--- ARMADILHA PARA EVITAR: NOT IN (SELECT ...)
--- Se a subquery retornar UM único NULL, a consulta inteira devolve 0 linhas!
 ```
 
 ---
 
-## 3. Subqueries → CTEs (`WITH`) → Tabelas Temporárias (`#Temp`)
+## 4. A Miragem das CTEs (`WITH`), `#TempTable` e o Perigo das `@Variaveis` `[🎧 06:58]`
 
-### Começando pela Subquery ("uma consulta dentro da outra")
-Pense em uma subquery quando você precisa descobrir um número primeiro e usá-lo como filtro:
-```sql
--- Exemplo: produtos com preço acima da média geral
-SELECT ProdutoId, Nome, PrecoUnitario
-FROM Produtos
-WHERE PrecoUnitario > (SELECT AVG(PrecoUnitario) FROM Produtos);
-```
-Se a subquery depender de uma coluna da tabela externa (ex.: média **da mesma categoria**), ela se chama **Subquery Correlacionada**:
-```sql
-SELECT p.ProdutoId, p.Nome, p.Categoria, p.PrecoUnitario
-FROM Produtos p
-WHERE p.PrecoUnitario > (
-    SELECT AVG(p2.PrecoUnitario)
-    FROM Produtos p2
-    WHERE p2.Categoria = p.Categoria
-);
-```
+### CTE (`WITH`): Miragem no Deserto `[🎧 07:23]`
+A CTE parece uma tabela sólida no script, mas para o otimizador do SQL Server ela é apenas uma expressão expandida **inline** (como uma view temporária válida só para a instrução seguinte).
+- Se você referenciar a mesma CTE pesada **3 vezes** na mesma query, o SQL Server injeta e **recalcula o código 3 vezes**, triturando a CPU!
+- Quando precisar reutilizar um resultado intermediário grande ou criar índice próprio, grave em uma **Tabela Temporária (`#TempTable`)** no `TempDB`.
 
-### Evoluindo para CTE (`WITH`) — "dar um nome temporário para organizar o raciocínio"
-Quando a query começa a ter subqueries dentro de subqueries, fica difícil de ler. A **CTE** (*Common Table Expression*) resolve isso criando etapas nomeadas no topo:
-
-```sql
-WITH PedidosPagos AS (
-    SELECT ClienteId, PedidoId, ValorTotal
-    FROM Pedidos
-    WHERE Status = 'PAGO'
-)
-SELECT ClienteId, COUNT(*) AS Qtd, SUM(ValorTotal) AS Total
-FROM PedidosPagos
-GROUP BY ClienteId;
-```
-
-### O que o entrevistador pergunta sobre CTE vs `#TempTable`?
-- **CTE**: existe apenas para a **única instrução** logo abaixo dela. Melhora legibilidade e permite recursão (árvores/hierarquias), mas **não cria tabela em disco automaticamente** — o SQL Server a expande inline.
-- **`#TempTable`**: use quando o resultado intermediário for grande, for reutilizado várias vezes em passos seguintes ou precisar de **índice próprio e estatísticas** para melhorar a performance.
+### O Perigo das Variáveis de Tabela (`@Tabela`) `[🎧 08:19]`
+Esqueça o mito de que `@tabela` "vive só na RAM e é sempre mais rápida":
+- Variáveis de tabela historicamente **não mantêm estatísticas/histogramas** de distribuição — o otimizador chuta que ela tem **1 única linha**!
+- Se você despejar **1 milhão de registros** dentro dela, o motor aloca uma fração mínima de memória e o excesso transborda violentamente para o disco (**`TempDB Spill`**).
 
 ---
 
-## 4. Funções de Janela (`OVER`) — Explicadas de Forma Visual
+## 5. Funções de Janela (`OVER`), Medalhas e o "Assassino de Discos" `[🎧 09:13]`
 
-### A diferença fundamental entre `GROUP BY` e `OVER()`
-- **`GROUP BY` esmaga as linhas**: se o cliente 1 tem 4 pedidos, vira **1 linha** só com o total.
-- **Função de Janela (`OVER`) mantém TODAS as 4 linhas**, mas adiciona uma coluna extra calculada olhando para a "janela" (grupo) daquela linha!
+Funções de janela analisam os dados **sem colapsar as linhas** (ao contrário do `GROUP BY`).
 
-```sql
-SELECT PedidoId,
-       ClienteId,
-       ValorTotal,
-       SUM(ValorTotal) OVER (PARTITION BY ClienteId) AS TotalDoCliente
-FROM Pedidos
-WHERE Status = 'PAGO';
-```
-*(Leia `PARTITION BY ClienteId` como "calcule a soma separadamente por cliente, sem colapsar as linhas!")*
-
-### Ranking: `ROW_NUMBER()` vs `RANK()` vs `DENSE_RANK()`
-Para os valores empatados `[500, 500, 300]`:
-- `ROW_NUMBER()` → `1, 2, 3` (numeração sempre única — ideal para deduplicação e Top-1 por cliente).
-- `RANK()` → `1, 1, 3` (empata e pula o número 2).
-- `DENSE_RANK()` → `1, 1, 2` (empata sem pular números).
-
-### Padrão nº 1 de Entrevista: "Último pedido de cada cliente" (`CTE + ROW_NUMBER`)
-Passo 1: numerar os pedidos de cada cliente do mais recente (`rn = 1`) para o mais antigo.
-Passo 2: filtrar `WHERE rn = 1` fora da CTE!
+### Rankings diante de empates `[500, 500, 300]` — Analogia das Medalhas `[🎧 09:37]`
+- **`ROW_NUMBER()`** → `1, 2, 3` (sequencial único; padrão nº 1 em entrevistas para deduplicação e pegar o último pedido do cliente).
+- **`RANK()`** → `1, 1, 3` (*"a medalha de prata não existe porque tivemos dois ouros"*).
+- **`DENSE_RANK()`** → `1, 1, 2` (empata sem pular a numeração seguinte).
 
 ```sql
-WITH Ranked AS (
+WITH Ultimos AS (
     SELECT ClienteId, PedidoId, DataPedido, ValorTotal,
            ROW_NUMBER() OVER (
                PARTITION BY ClienteId
-               ORDER BY DataPedido DESC, PedidoId DESC -- desempate determinístico
+               ORDER BY DataPedido DESC, PedidoId DESC
            ) AS rn
     FROM Pedidos
 )
 SELECT ClienteId, PedidoId, DataPedido, ValorTotal
-FROM Ranked
+FROM Ultimos
 WHERE rn = 1;
 ```
 
-### Soma Acumulada (Running Total) e `LAG`/`LEAD`
+### "O Assassino de Discos" em *Running Totals*: `ROWS` vs. `RANGE` `[🎧 10:25]`
+Ao calcular somas acumuladas com `SUM(ValorTotal) OVER (ORDER BY DataPedido)`, se você omitir o frame, o SQL Server aplica o padrão ANSI **`RANGE`**, que precisa fazer leituras antecipadas para empatar valores iguais — gerando um operador **`Window Spool`** gravado diretamente no disco!
+
 ```sql
-SELECT PedidoId,
-       DataPedido,
-       ValorTotal,
+-- ✅ DICA DE OURO: especifique ROWS explicitamente para evitar Window Spool em disco!
+SELECT PedidoId, DataPedido, ValorTotal,
        SUM(ValorTotal) OVER (
            ORDER BY DataPedido ASC, PedidoId ASC
            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
-       ) AS TotalAcumulado,
-       LAG(ValorTotal) OVER (ORDER BY DataPedido ASC, PedidoId ASC) AS PedidoAnterior
+       ) AS TotalAcumulado
 FROM Pedidos
 WHERE ClienteId = 1 AND Status = 'PAGO';
 ```
-> **Dica de SQL Server Sênior:** Sempre escreva `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`. Sem `ROWS`, o padrão SQL é `RANGE`, que costuma criar *Window Spool* em disco no `TempDB`!
 
 ---
 
-## 5. Aprofundando em `NULL` (`ISNULL` vs `COALESCE` vs `NULLIF`) e `UNION`
+## 6. O "Fantasma" do `NULL`: `ISNULL`, `COALESCE`, `AVG` e `NULLIF` `[🎧 11:31]`
 
-| Função | Como funciona no SQL Server | Ponto de atenção na entrevista |
-| :--- | :--- | :--- |
-| `ISNULL(a, b)` | T-SQL, aceita **2 argumentos** | O resultado herda o **tipo/tamanho do 1º argumento** (se `a` for `VARCHAR(3)`, trunca `b`!). |
-| `COALESCE(a, b, c)` | Padrão ANSI, aceita **N argumentos** | Usa precedência de tipos; vira `CASE` internamente (subquery dentro dele pode rodar **2 vezes**). |
-| `NULLIF(a, b)` | Devolve `NULL` se `a = b`, senão `a` | Excelente para evitar divisão por zero: `Valor / NULLIF(Qtd, 0)`. |
-
-- **`UNION` vs `UNION ALL`**: `UNION` elimina duplicatas (fazendo `Sort`/`Hash` caro); **`UNION ALL`** apenas empilha os resultados e é muito mais rápido. Use `UNION ALL` por padrão!
+- **Aritmética destrutiva (`[🎧 11:53]`):** `3200 - NULL = NULL` (*"o desconhecido engole a certeza"*).
+- **`ISNULL` vs. `COALESCE` — Analogia do Sapato e os Dedos do Pé (`[🎧 12:24]`):**
+  - **`ISNULL(a, b)`** (T-SQL, 2 argumentos): herda o tipo/tamanho **exclusivamente do 1º argumento**. Se a coluna tiver `VARCHAR(3)` e o substituto tiver **10 caracteres**, o motor arranca silenciosamente os 7 caracteres finais (*"calçar um sapato cortando fora os próprios dedos do pé"*).
+  - **`COALESCE(a, b, ...)`** (ANSI, N argumentos): segue precedência de tipos e não trunca, mas vira **`CASE WHEN`** internamente — se você passar uma subquery dentro dele, ela pode ser executada **2 vezes**!
+- **Agregações ignoram `NULL` (`[🎧 13:26]`):** para `[100, NULL, 200, NULL]`, a soma é `300` dividida por `2` → **`AVG = 150`** (e não `75`!). Se quiser tratar nulo como zero na média, use `AVG(ISNULL(Desconto, 0))`.
+- **`NULLIF` contra Divisão por Zero (`[🎧 13:55]`):** `Valor / NULLIF(Divisor, 0)` transforma `0` em `NULL` e evita erro fatal que abortaria o processamento.
 
 ---
 
-## Próximo Passo Prático
-Vá ao **Lab SQL Server** e resolva os desafios **1 a 7** e **9 a 11** (Trilha Entrevista) — cada um pratica exatamente um bloco deste módulo!
+## 7. `UNION` vs. `UNION ALL` `[🎧 14:19]`
+
+- **`UNION`** remove duplicatas rodando uma ordenação gigante (`Sort`) ou `Hash Match` pesado em memória/CPU.
+- **`UNION ALL`** apenas empilha os blocos sem inspecionar. **Regra de ouro:** padronize `UNION ALL` e só use `UNION` quando a deduplicação for realmente obrigatória.
+
+---
+
+## Encerramento & O Paradoxo Final do Episódio `[🎧 15:05]`
+
+> **Paradoxo deixado pelos apresentadores `[🎧 15:35]`:** *"Se na lógica de três valores um `NULL` nunca é igual a outro `NULL`, por que o `GROUP BY` (Passo 3) varre todos os registros `NULL` e os junta em um único balde?"*
+>
+> **Resposta técnica para brilhar na entrevista:** O padrão ANSI SQL define propositalmente duas semânticas diferentes: para **comparação (`=` no `WHERE`/`JOIN`)**, `NULL = NULL` é `UNKNOWN`; já para **agrupamento/distinção (`GROUP BY`, `DISTINCT`, `UNION`, `PARTITION BY`)**, o SQL aplica a regra *"not distinct from"* — tratando todos os `NULL`s como pertencentes à mesma categoria ("valor ausente") para que você consiga quantificar quantos registros estão sem preenchimento!
+
+**Próximo passo:** pratique os desafios **1 a 7** e **9 a 11** na **Trilha 2 (Entrevista)** do **Lab SQL Server**!

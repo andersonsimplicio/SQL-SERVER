@@ -31,6 +31,11 @@ function esc(str) {
 
 function fmtInline(text) {
   return esc(text)
+    .replace(/`?\[(?:🎧\s*)?(\d{1,2}):(\d{2})\]`?/g, (_, mm, ss) => {
+      const total = Number(mm) * 60 + Number(ss);
+      const label = `${String(mm).padStart(2, "0")}:${ss}`;
+      return `<button type="button" class="ts-jump" data-seconds="${total}" title="Pular o podcast para ${label}">▶ ${label}</button>`;
+    })
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/\*([^*]+)\*/g, "<em>$1</em>");
@@ -62,6 +67,25 @@ function renderMarkdown(md) {
 
     // Horizontal rule
     if (/^---+$/.test(trimmed)) { out.push("<hr/>"); i++; continue; }
+
+    // Standalone Markdown image: ![alt](src)
+    const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+    if (imgMatch) {
+      const alt = imgMatch[1];
+      let src = imgMatch[2].trim();
+      if (src.startsWith("./img/")) src = `/estudo/img/${src.slice(6)}`;
+      else if (src.startsWith("img/")) src = `/estudo/img/${src.slice(4)}`;
+      out.push(
+        `<figure class="study-figure">` +
+          `<a href="${esc(src)}" target="_blank" rel="noopener" title="Abrir imagem em tamanho completo">` +
+          `<img src="${esc(src)}" alt="${esc(alt)}" loading="lazy" />` +
+          `</a>` +
+          (alt ? `<figcaption>${esc(alt)}</figcaption>` : "") +
+        `</figure>`
+      );
+      i++;
+      continue;
+    }
 
     // Headings
     const h = trimmed.match(/^(#{1,3})\s+(.*)$/);
@@ -130,6 +154,7 @@ function renderMarkdown(md) {
       !lines[i].trim().startsWith("#") &&
       !lines[i].trim().startsWith("> ") &&
       !lines[i].trim().startsWith("|") &&
+      !/^!\[[^\]]*\]\([^)]+\)$/.test(lines[i].trim()) &&
       !/^[-*]\s+/.test(lines[i].trim()) &&
       !/^\d+\.\s+/.test(lines[i].trim()) &&
       !/^---+$/.test(lines[i].trim())
@@ -187,11 +212,15 @@ if (warmupQuizBtn) {
 }
 
 // ==================== 0. STUDY GUIDES ====================
-async function initStudyGuides() {
+async function initStudyGuides(preserveCurrentId = null) {
   const data = await apiFetch("/api/study-guides");
   state.studyGuides = data.guides || [];
   renderStudyGuidesList();
-  if (!state.activeStudyGuide && state.studyGuides.length > 0) {
+  const targetId = preserveCurrentId || (state.activeStudyGuide ? state.activeStudyGuide.id : null);
+  const found = targetId ? state.studyGuides.find((x) => x.id === targetId) : null;
+  if (found) {
+    selectStudyGuide(found);
+  } else if (state.studyGuides.length > 0) {
     selectStudyGuide(state.studyGuides[0]);
   }
 }
@@ -202,7 +231,8 @@ function renderStudyGuidesList() {
   el.innerHTML = state.studyGuides
     .map((g) => {
       const active = state.activeStudyGuide && state.activeStudyGuide.id === g.id;
-      return `<button class="list-item ${active ? "active" : ""}" data-gid="${esc(g.id)}"><span>${esc(g.title)}</span></button>`;
+      const badge = g.audio_url ? '<span class="audio-badge" title="Podcast disponível">MP3</span>' : "";
+      return `<button class="list-item ${active ? "active" : ""}" data-gid="${esc(g.id)}"><span>${esc(g.title)}</span>${badge}</button>`;
     })
     .join("");
   el.querySelectorAll(".list-item").forEach((btn) => {
@@ -213,9 +243,112 @@ function renderStudyGuidesList() {
   });
 }
 
+function audioMimeFor(filename) {
+  const low = String(filename || "").toLowerCase();
+  if (low.endsWith(".mp3")) return "audio/mpeg";
+  if (low.endsWith(".m4a")) return "audio/mp4";
+  if (low.endsWith(".wav")) return "audio/wav";
+  if (low.endsWith(".ogg")) return "audio/ogg";
+  return "";
+}
+
+function renderPodcastBar(guide) {
+  const bar = document.getElementById("study-podcast-bar");
+  if (!bar) return;
+
+  if (guide.audio_url) {
+    bar.classList.remove("missing");
+    const mime = audioMimeFor(guide.audio_filename);
+    const typeAttr = mime ? ` type="${mime}"` : "";
+    bar.innerHTML = `
+      <div class="podcast-top">
+        <div class="podcast-title">
+          <span class="badge solved">Podcast do Módulo</span>
+          <span>${esc(guide.audio_filename)}</span>
+        </div>
+        <div class="podcast-controls">
+          <button id="btn-audio-back" class="btn small ghost" type="button">-15s</button>
+          <button id="btn-audio-fwd" class="btn small ghost" type="button">+15s</button>
+          <select id="sel-audio-speed" class="podcast-speed" aria-label="Velocidade do áudio">
+            <option value="1">1.0x</option>
+            <option value="1.25">1.25x</option>
+            <option value="1.5">1.5x</option>
+            <option value="1.75">1.75x</option>
+            <option value="2">2.0x</option>
+          </select>
+          <button id="btn-audio-refresh" class="btn small ghost" type="button">Atualizar</button>
+        </div>
+      </div>
+      <audio id="study-audio-el" class="podcast-audio" controls preload="metadata">
+        <source src="${esc(guide.audio_url)}"${typeAttr} />
+        Seu navegador não suporta reprodução de áudio HTML5.
+      </audio>
+      <div id="study-audio-status" class="muted small-text hidden" style="margin-top:6px"></div>
+    `;
+    const audioEl = document.getElementById("study-audio-el");
+    const statusEl = document.getElementById("study-audio-status");
+    audioEl.addEventListener("error", () => {
+      statusEl.classList.remove("hidden");
+      statusEl.innerHTML =
+        `Não foi possível carregar o áudio pelo player. Verifique se reiniciou o servidor (<code>python3 app.py</code>) ou ` +
+        `<a href="${esc(guide.audio_url)}" target="_blank" rel="noopener" style="color:#93c5fd">abra o arquivo diretamente</a>.`;
+    });
+    document.getElementById("btn-audio-back").addEventListener("click", () => {
+      audioEl.currentTime = Math.max(0, (audioEl.currentTime || 0) - 15);
+    });
+    document.getElementById("btn-audio-fwd").addEventListener("click", () => {
+      audioEl.currentTime = (audioEl.currentTime || 0) + 15;
+    });
+    document.getElementById("sel-audio-speed").addEventListener("change", (e) => {
+      audioEl.playbackRate = Number(e.target.value) || 1;
+    });
+  } else {
+    bar.classList.add("missing");
+    bar.innerHTML = `
+      <div class="podcast-top" style="margin-bottom:0">
+        <div>
+          <div class="podcast-title">
+            <span class="badge subtle">Podcast (NotebookLM)</span>
+            <span class="muted small-text">Aguardando arquivo de áudio para este módulo</span>
+          </div>
+          <p class="muted small-text" style="margin:6px 0 0">
+            Salve o arquivo como <code>${esc(guide.expected_audio)}</code> e clique em verificar para liberar o player aqui.
+          </p>
+        </div>
+        <button id="btn-audio-refresh" class="btn small secondary" type="button">Verificar Áudios</button>
+      </div>
+    `;
+  }
+
+  const refreshBtn = document.getElementById("btn-audio-refresh");
+  if (refreshBtn) {
+    refreshBtn.addEventListener("click", () => initStudyGuides(guide.id));
+  }
+}
+
 function selectStudyGuide(guide) {
   state.activeStudyGuide = guide;
-  document.getElementById("study-guide-content").innerHTML = renderMarkdown(guide.markdown);
+  renderPodcastBar(guide);
+  const contentEl = document.getElementById("study-guide-content");
+  contentEl.innerHTML = renderMarkdown(guide.markdown);
+  contentEl.querySelectorAll(".ts-jump").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const audioEl = document.getElementById("study-audio-el");
+      if (!audioEl) return;
+      const secs = Number(btn.dataset.seconds) || 0;
+      const seekAndPlay = () => {
+        audioEl.currentTime = secs;
+        audioEl.play().catch(() => {});
+      };
+      if (audioEl.readyState >= 1) {
+        seekAndPlay();
+      } else {
+        audioEl.addEventListener("loadedmetadata", seekAndPlay, { once: true });
+        audioEl.load();
+      }
+      audioEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  });
   renderStudyGuidesList();
 }
 

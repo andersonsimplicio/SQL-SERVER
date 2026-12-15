@@ -275,3 +275,89 @@ tr:hover td { background: rgba(255, 255, 255, 0.02); }
 }
 .study-article pre code { background: transparent; padding: 0; }
 .study-article table { margin: 14px 0; }
+.study-figure {
+  margin: 18px 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  text-align: center;
+}
+.study-figure img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  display: block;
+  margin: 0 auto;
+}
+.study-figure figcaption {
+  margin-top: 8px;
+  font-size: 0.83rem;
+  color: var(--muted);
+}
+
+/* Podcast Audio Player */
+.podcast-card {
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.1), rgba(6, 182, 212, 0.08));
+  border-color: rgba(59, 130, 246, 0.35);
+}
+.podcast-card.missing {
+  background: var(--surface);
+  border-style: dashed;
+  border-color: var(--border);
+}
+.podcast-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.podcast-title { font-weight: 700; font-size: 0.96rem; display: flex; align-items: center; gap: 8px; }
+.podcast-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.podcast-audio {
+  width: 100%;
+  height: 40px;
+  border-radius: 8px;
+}
+.podcast-speed {
+  width: auto;
+  padding: 5px 8px;
+  font-size: 0.8rem;
+}
+.audio-badge {
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.2);
+  color: #86efac;
+  flex-shrink: 0;
+}
+.ts-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(59, 130, 246, 0.18);
+  color: #93c5fd;
+  border: 1px solid rgba(59, 130, 246, 0.4);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background 0.15s, border-color 0.15s;
+}
+.ts-jump:hover {
+  background: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
+}

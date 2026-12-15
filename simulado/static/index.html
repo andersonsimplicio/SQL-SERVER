@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Simulado Técnico — SQL Server & Integração via API</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=4" />
 </head>
 <body>
   <header class="topbar">
@@ -45,9 +45,14 @@
             </div>
           </div>
         </aside>
-        <article class="card study-article" id="study-guide-content">
-          <p class="muted">Carregando material de estudo...</p>
-        </article>
+        <div class="lab-main">
+          <div class="card podcast-card" id="study-podcast-bar">
+            <p class="muted small-text" style="margin:0">Carregando podcast do módulo...</p>
+          </div>
+          <article class="card study-article" id="study-guide-content">
+            <p class="muted">Carregando material de estudo...</p>
+          </article>
+        </div>
       </div>
     </section>
 
@@ -318,6 +323,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=4"></script>
 </body>
 </html>

@@ -4,7 +4,11 @@ Este módulo começa relembrando a anatomia de uma chamada HTTP e evolui até os
 
 ---
 
-## 1. Anatomia de uma Requisição HTTP (Relembrando a Base)
+## 1. Visão Geral Visual & Anatomia de uma Requisição HTTP
+
+Antes de entrar nos detalhes, observe no diagrama abaixo o **ciclo completo de uma integração resiliente** (autenticação JWT, `Idempotency-Key`, falha transitória `503`, *Exponential Backoff + Jitter*, replay idempotente, `409 Conflict` e resumo dos códigos `2xx`/`4xx`/`5xx`):
+
+![Fluxo de Integração via API Resiliente: Idempotência, Status Codes, Backoff + Jitter e Retry](./img/05-api-resiliente-idempotencia.jpg)
 
 Quando um sistema (ex.: seu ERP ou backend) conversa com outro via API REST, ele troca mensagens com 4 peças:
 

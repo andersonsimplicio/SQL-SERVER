@@ -18,16 +18,38 @@ from simulado.mock_api import API_MISSIONS, MockApiService, check_api_mission
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 STUDY_DIR = Path(__file__).resolve().parent.parent / "estudo"
+STUDY_AUDIO_DIR = STUDY_DIR / "audio"
+AUDIO_EXTENSIONS = (".mp3", ".m4a", ".wav", ".ogg")
 
 
-def _load_study_guides() -> list[dict[str, str]]:
+def _find_guide_audio(stem: str, audio_dir: Path | None = None) -> Path | None:
+    folder = audio_dir or STUDY_AUDIO_DIR
+    if not folder.is_dir():
+        return None
+    for ext in AUDIO_EXTENSIONS:
+        candidate = folder / f"{stem}{ext}"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _load_study_guides() -> list[dict[str, Any]]:
     if not STUDY_DIR.is_dir():
         return []
-    guides: list[dict[str, str]] = []
+    guides: list[dict[str, Any]] = []
     for path in sorted(STUDY_DIR.glob("*.md")):
         content = path.read_text(encoding="utf-8")
         first_h1 = next((ln.lstrip("# ").strip() for ln in content.splitlines() if ln.startswith("# ")), path.stem)
-        guides.append({"id": path.stem, "filename": path.name, "title": first_h1, "markdown": content})
+        audio_file = _find_guide_audio(path.stem)
+        guides.append({
+            "id": path.stem,
+            "filename": path.name,
+            "title": first_h1,
+            "markdown": content,
+            "audio_url": f"/estudo/audio/{audio_file.name}" if audio_file else None,
+            "audio_filename": audio_file.name if audio_file else None,
+            "expected_audio": f"estudo/audio/{path.stem}.mp3",
+        })
     return guides
 
 
@@ -97,25 +119,122 @@ class SimuladoHandler(BaseHTTPRequestHandler):
         if status != 204 and raw:
             self.wfile.write(raw)
 
-    def _serve_static(self, rel_path: str) -> None:
-        clean = rel_path.lstrip("/") or "index.html"
-        target = (STATIC_DIR / clean).resolve()
-        if not str(target).startswith(str(STATIC_DIR.resolve())) or not target.is_file():
+    def _serve_file_under(
+        self,
+        base_dir: Path,
+        rel_path: str,
+        support_range: bool = False,
+        head_only: bool = False,
+        cache_control: str = "no-store",
+    ) -> None:
+        clean = rel_path.lstrip("/")
+        target = (base_dir / clean).resolve()
+        if not str(target).startswith(str(base_dir.resolve())) or not target.is_file():
             self._send_json(404, {"error": "not_found"})
             return
         mime, _ = mimetypes.guess_type(str(target))
-        content = target.read_bytes()
-        self.send_response(200)
-        self.send_header("Content-Type", f"{mime or 'application/octet-stream'}; charset=utf-8")
-        self.send_header("Content-Length", str(len(content)))
+        ext = target.suffix.lower()
+        if ext == ".mp3":
+            mime = "audio/mpeg"
+        elif ext == ".m4a":
+            mime = "audio/mp4"
+        elif ext == ".wav":
+            mime = "audio/wav"
+        elif ext == ".ogg":
+            mime = "audio/ogg"
+        content_type = mime or "application/octet-stream"
+        if content_type.startswith("text/") or content_type in ("application/javascript", "application/json"):
+            content_type = f"{content_type}; charset=utf-8"
+
+        file_size = target.stat().st_size
+        range_header = self.headers.get("Range") if support_range else None
+
+        start = 0
+        end = file_size - 1
+        status = 200
+
+        if support_range and range_header and range_header.startswith("bytes="):
+            spec = range_header[6:].split(",")[0].strip()
+            start_s, _, end_s = spec.partition("-")
+            try:
+                if start_s == "":
+                    suffix_len = int(end_s)
+                    start = max(0, file_size - suffix_len)
+                    end = file_size - 1
+                else:
+                    start = int(start_s)
+                    end = int(end_s) if end_s else file_size - 1
+            except ValueError:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{file_size}")
+                self.end_headers()
+                return
+
+            if start < 0 or start >= file_size or end < start:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{file_size}")
+                self.end_headers()
+                return
+
+            end = min(end, file_size - 1)
+            status = 206
+
+        chunk_total = (end - start + 1) if file_size > 0 else 0
+
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        if support_range:
+            self.send_header("Accept-Ranges", "bytes")
+        if status == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+        self.send_header("Content-Length", str(chunk_total))
+        self.send_header("Cache-Control", cache_control)
         self.end_headers()
-        self.wfile.write(content)
+
+        if head_only or chunk_total == 0:
+            return
+
+        # Stream in 64 KB chunks and ignore abrupt client disconnects during browser audio probing/seeking
+        buf_size = 65536
+        remaining = chunk_total
+        try:
+            with target.open("rb") as fh:
+                fh.seek(start)
+                while remaining > 0:
+                    data = fh.read(min(buf_size, remaining))
+                    if not data:
+                        break
+                    self.wfile.write(data)
+                    remaining -= len(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _serve_static(self, rel_path: str, head_only: bool = False) -> None:
+        self._serve_file_under(STATIC_DIR, rel_path.lstrip("/") or "index.html", head_only=head_only, cache_control="no-store")
 
     def _dispatch_mock_api(self, method: str) -> None:
         body = self._read_body()
         hdrs = {k: v for k, v in self.headers.items()}
         status, resp_headers, resp_body = self.server.ctx.mock_api.handle(method, self.path, hdrs, body)
         self._send_raw(status, resp_headers, resp_body)
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        path = parsed.path
+        if path == "/" or path == "/index.html":
+            self._serve_static("index.html", head_only=True)
+            return
+        if path.startswith("/static/"):
+            self._serve_static(path[len("/static/"):], head_only=True)
+            return
+        if path.startswith("/estudo/img/"):
+            self._serve_file_under(STUDY_DIR / "img", path[len("/estudo/img/"):], head_only=True, cache_control="public, max-age=3600")
+            return
+        if path.startswith("/estudo/audio/"):
+            self._serve_file_under(STUDY_AUDIO_DIR, path[len("/estudo/audio/"):], support_range=True, head_only=True, cache_control="no-cache")
+            return
+        self.send_response(404)
+        self.end_headers()
 
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
@@ -130,6 +249,12 @@ class SimuladoHandler(BaseHTTPRequestHandler):
             return
         if path.startswith("/static/"):
             self._serve_static(path[len("/static/"):])
+            return
+        if path.startswith("/estudo/img/"):
+            self._serve_file_under(STUDY_DIR / "img", path[len("/estudo/img/"):], cache_control="public, max-age=3600")
+            return
+        if path.startswith("/estudo/audio/"):
+            self._serve_file_under(STUDY_AUDIO_DIR, path[len("/estudo/audio/"):], support_range=True, cache_control="no-cache")
             return
 
         ctx = self.server.ctx

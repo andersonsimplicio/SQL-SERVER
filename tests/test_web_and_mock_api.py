@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -81,7 +83,22 @@ class TestWebAndMockApi(unittest.TestCase):
         guides = json.loads(sg_body)["guides"]
         self.assertEqual(len(guides), 5)
         self.assertEqual(guides[0]["id"], "00-aquecimento-sql-do-zero")
+        self.assertEqual(guides[0]["expected_audio"], "estudo/audio/00-aquecimento-sql-do-zero.mp3")
         self.assertTrue(all(g["markdown"].strip() and g["title"].strip() for g in guides))
+
+        # Verify every image referenced in study guides is served via /estudo/img/
+        img_refs = set()
+        for g in guides:
+            for m in re.finditer(r"!\[[^\]]*\]\(\./img/([^)]+)\)", g["markdown"]):
+                img_refs.add(m.group(1))
+        self.assertGreaterEqual(len(img_refs), 6)
+        self.assertIn("Gemini_Generated_Image_8016a9aca9894c49.jpeg", img_refs)
+        for img_name in sorted(img_refs):
+            req = urllib.request.Request(f"{self.base_url}/estudo/img/{img_name}", method="GET")
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                self.assertEqual(resp.status, 200, img_name)
+                self.assertTrue(resp.headers.get("Content-Type", "").startswith("image/"), img_name)
+                self.assertGreater(len(resp.read()), 10_000, img_name)
 
     def test_quiz_and_sql_endpoints_over_http(self) -> None:
         st, _, body = self.request(
@@ -224,6 +241,48 @@ class TestWebAndMockApi(unittest.TestCase):
         sf2, _, bf2 = self.request("POST", "/mock-api/v1/flaky/sync?job_id=j1", headers=admin, body={"batch": "x"})
         self.assertEqual(sf2, 200)
         self.assertEqual(json.loads(bf2)["status"], "synced")
+
+    def test_study_audio_detection_and_range_streaming(self) -> None:
+        sample_mp3 = b"ID3" + (b"\x00\xff\xfb\x90" * 64)
+        with tempfile.TemporaryDirectory() as audio_tmp:
+            audio_dir = Path(audio_tmp)
+            target = audio_dir / "00-aquecimento-sql-do-zero.mp3"
+            target.write_bytes(sample_mp3)
+
+            with mock.patch("simulado.server.STUDY_AUDIO_DIR", audio_dir):
+                st, _, body = self.request("GET", "/api/study-guides")
+                self.assertEqual(st, 200)
+                guides = json.loads(body)["guides"]
+                g0 = next(g for g in guides if g["id"] == "00-aquecimento-sql-do-zero")
+                self.assertEqual(g0["audio_url"], "/estudo/audio/00-aquecimento-sql-do-zero.mp3")
+                self.assertEqual(g0["audio_filename"], "00-aquecimento-sql-do-zero.mp3")
+
+                # Full download -> 200 + Accept-Ranges: bytes
+                req_full = urllib.request.Request(f"{self.base_url}{g0['audio_url']}", method="GET")
+                with urllib.request.urlopen(req_full, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(resp.headers.get("Accept-Ranges"), "bytes")
+                    self.assertEqual(resp.headers.get("Content-Type"), "audio/mpeg")
+                    self.assertEqual(resp.read(), sample_mp3)
+
+                # HEAD request -> 200 with Accept-Ranges and Content-Length, empty body
+                req_head = urllib.request.Request(f"{self.base_url}{g0['audio_url']}", method="HEAD")
+                with urllib.request.urlopen(req_head, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(resp.headers.get("Accept-Ranges"), "bytes")
+                    self.assertEqual(resp.headers.get("Content-Length"), str(len(sample_mp3)))
+                    self.assertEqual(resp.read(), b"")
+
+                # Range request (browser audio seek) -> 206 Partial Content
+                req_range = urllib.request.Request(
+                    f"{self.base_url}{g0['audio_url']}",
+                    headers={"Range": "bytes=0-15"},
+                    method="GET",
+                )
+                with urllib.request.urlopen(req_range, timeout=5) as resp:
+                    self.assertEqual(resp.status, 206)
+                    self.assertEqual(resp.headers.get("Content-Range"), f"bytes 0-15/{len(sample_mp3)}")
+                    self.assertEqual(resp.read(), sample_mp3[:16])
 
     def test_missions_proxy_validation(self) -> None:
         st, _, body = self.request(
