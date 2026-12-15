@@ -1,0 +1,314 @@
+"""Zero-dependency ThreadingHTTPServer serving the Web UI, Simulado API, and Mock Integration API."""
+
+from __future__ import annotations
+
+import json
+import mimetypes
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+from simulado.content_quiz import CATEGORIES, FLASHCARDS, QUESTIONS, get_questions
+from simulado.content_sql_challenges import SQL_CHALLENGES, check_challenge
+from simulado.db_lab import SqlLabEngine
+from simulado.db_progress import ProgressStore
+from simulado.mock_api import API_MISSIONS, MockApiService, check_api_mission
+
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+STUDY_DIR = Path(__file__).resolve().parent.parent / "estudo"
+
+
+def _load_study_guides() -> list[dict[str, str]]:
+    if not STUDY_DIR.is_dir():
+        return []
+    guides: list[dict[str, str]] = []
+    for path in sorted(STUDY_DIR.glob("*.md")):
+        content = path.read_text(encoding="utf-8")
+        first_h1 = next((ln.lstrip("# ").strip() for ln in content.splitlines() if ln.startswith("# ")), path.stem)
+        guides.append({"id": path.stem, "filename": path.name, "title": first_h1, "markdown": content})
+    return guides
+
+
+class SimuladoContext:
+    """Holds shared engines & state attached to the HTTP server instance."""
+
+    def __init__(self, data_dir: str | Path) -> None:
+        self.data_dir = Path(data_dir)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.sql_engine = SqlLabEngine(self.data_dir / "lab_sql.db")
+        self.progress = ProgressStore(self.data_dir / "study_progress.db")
+        self.mock_api = MockApiService()
+
+
+class SimuladoHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+
+    def __init__(self, server_address: tuple[str, int], context: SimuladoContext) -> None:
+        self.ctx = context
+        super().__init__(server_address, SimuladoHandler)
+
+
+class SimuladoHandler(BaseHTTPRequestHandler):
+    server: SimuladoHTTPServer  # type: ignore[assignment]
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        # Quiet logging during tests unless verbose env is set
+        if getattr(self.server, "verbose", False):
+            super().log_message(format, *args)
+
+    def _read_body(self) -> str:
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        if length <= 0:
+            return ""
+        raw = self.rfile.read(length)
+        return raw.decode("utf-8", errors="replace")
+
+    def _read_json(self) -> dict[str, Any] | None:
+        text = self._read_body()
+        if not text.strip():
+            return {}
+        try:
+            data = json.loads(text)
+            return data if isinstance(data, dict) else None
+        except json.JSONDecodeError:
+            return None
+
+    def _send_json(self, status: int, payload: Any, extra_headers: dict[str, str] | None = None) -> None:
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _send_raw(self, status: int, headers: dict[str, str], body: str) -> None:
+        raw = body.encode("utf-8")
+        self.send_response(status)
+        for k, v in headers.items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        if status != 204 and raw:
+            self.wfile.write(raw)
+
+    def _serve_static(self, rel_path: str) -> None:
+        clean = rel_path.lstrip("/") or "index.html"
+        target = (STATIC_DIR / clean).resolve()
+        if not str(target).startswith(str(STATIC_DIR.resolve())) or not target.is_file():
+            self._send_json(404, {"error": "not_found"})
+            return
+        mime, _ = mimetypes.guess_type(str(target))
+        content = target.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", f"{mime or 'application/octet-stream'}; charset=utf-8")
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        self.wfile.write(content)
+
+    def _dispatch_mock_api(self, method: str) -> None:
+        body = self._read_body()
+        hdrs = {k: v for k, v in self.headers.items()}
+        status, resp_headers, resp_body = self.server.ctx.mock_api.handle(method, self.path, hdrs, body)
+        self._send_raw(status, resp_headers, resp_body)
+
+    def do_GET(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        if path.startswith("/mock-api/"):
+            self._dispatch_mock_api("GET")
+            return
+
+        if path == "/" or path == "/index.html":
+            self._serve_static("index.html")
+            return
+        if path.startswith("/static/"):
+            self._serve_static(path[len("/static/"):])
+            return
+
+        ctx = self.server.ctx
+
+        if path == "/api/health":
+            self._send_json(200, {"status": "ok", "questions": len(QUESTIONS), "sql_challenges": len(SQL_CHALLENGES), "api_missions": len(API_MISSIONS)})
+            return
+
+        if path == "/api/quiz/questions":
+            qs = parse_qs(parsed.query)
+            category = (qs.get("category") or ["all"])[0]
+            self._send_json(200, {"categories": list(CATEGORIES.values()), "questions": get_questions(category)})
+            return
+
+        if path == "/api/flashcards":
+            self._send_json(200, {"categories": list(CATEGORIES.values()), "flashcards": FLASHCARDS})
+            return
+
+        if path == "/api/study-guides":
+            self._send_json(200, {"guides": _load_study_guides()})
+            return
+
+        if path == "/api/sql/schema":
+            self._send_json(200, ctx.sql_engine.get_schema_info())
+            return
+
+        if path == "/api/sql/challenges":
+            summary = ctx.progress.get_summary(len(SQL_CHALLENGES), len(API_MISSIONS))
+            solved_set = set(summary["sql_solved_ids"])
+            items = [{**c, "solved": c["id"] in solved_set} for c in SQL_CHALLENGES]
+            self._send_json(200, {"challenges": items})
+            return
+
+        if path == "/api/missions":
+            summary = ctx.progress.get_summary(len(SQL_CHALLENGES), len(API_MISSIONS))
+            solved_set = set(summary["api_solved_ids"])
+            items = [{**m, "solved": m["id"] in solved_set} for m in API_MISSIONS]
+            self._send_json(200, {"missions": items})
+            return
+
+        if path == "/api/progress":
+            self._send_json(200, ctx.progress.get_summary(len(SQL_CHALLENGES), len(API_MISSIONS)))
+            return
+
+        self._send_json(404, {"error": "not_found", "path": path})
+
+    def do_POST(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        if path.startswith("/mock-api/"):
+            self._dispatch_mock_api("POST")
+            return
+
+        ctx = self.server.ctx
+
+        if path == "/api/quiz/submit":
+            payload = self._read_json()
+            if payload is None:
+                self._send_json(400, {"error": "invalid_json"})
+                return
+            mode = str(payload.get("mode", "study"))
+            category = str(payload.get("category", "all"))
+            duration_sec = int(payload.get("duration_sec", 0) or 0)
+            answers: dict[str, int] = payload.get("answers") or {}
+
+            q_by_id = {q["id"]: q for q in QUESTIONS}
+            details = []
+            correct_count = 0
+            for qid, chosen in answers.items():
+                q = q_by_id.get(qid)
+                if not q:
+                    continue
+                is_right = int(chosen) == int(q["correct"])
+                if is_right:
+                    correct_count += 1
+                details.append({"id": qid, "category": q["category"], "chosen": chosen, "correct": q["correct"], "is_right": is_right})
+
+            total = len(details)
+            attempt_id = ctx.progress.record_quiz_attempt(mode, category, total, correct_count, duration_sec, details)
+            score_pct = round((correct_count / total) * 100, 1) if total else 0.0
+            self._send_json(200, {"attempt_id": attempt_id, "total": total, "correct": correct_count, "score_pct": score_pct, "details": details})
+            return
+
+        if path == "/api/sql/execute":
+            payload = self._read_json()
+            if payload is None:
+                self._send_json(400, {"error": "invalid_json"})
+                return
+            sql_text = str(payload.get("sql", ""))
+            result = ctx.sql_engine.execute_query(sql_text)
+            self._send_json(200, result)
+            return
+
+        if path == "/api/sql/challenge/check":
+            payload = self._read_json()
+            if payload is None:
+                self._send_json(400, {"error": "invalid_json"})
+                return
+            cid = str(payload.get("challenge_id", ""))
+            sql_text = str(payload.get("sql", ""))
+            result = check_challenge(ctx.sql_engine, cid, sql_text)
+            if result.get("ok"):
+                ctx.progress.record_sql_attempt(cid, bool(result.get("passed")), sql_text)
+            self._send_json(200, result)
+            return
+
+        if path == "/api/sql/reset":
+            ctx.sql_engine.reset()
+            self._send_json(200, {"ok": True, "message": "Banco SQLite do laboratório restaurado com sucesso."})
+            return
+
+        if path == "/api/mock-api/reset":
+            ctx.mock_api.reset()
+            self._send_json(200, {"ok": True, "message": "Estado da Mock API restaurado."})
+            return
+
+        if path == "/api/missions/proxy":
+            # Executes a request against the local MockApiService and optionally validates a mission
+            payload = self._read_json()
+            if payload is None:
+                self._send_json(400, {"error": "invalid_json"})
+                return
+            method = str(payload.get("method", "GET")).upper()
+            target_path = str(payload.get("path", "/mock-api/v1/orders"))
+            headers = payload.get("headers") or {}
+            body_text = str(payload.get("body", ""))
+            mission_id = payload.get("mission_id")
+
+            if not target_path.startswith("/mock-api/"):
+                self._send_json(400, {"error": "invalid_target", "message": "Use caminhos iniciando com `/mock-api/v1/...`."})
+                return
+
+            status, resp_headers, resp_body = ctx.mock_api.handle(method, target_path, headers, body_text)
+            mission_result = None
+            if mission_id:
+                passed, feedback = check_api_mission(str(mission_id), method, target_path, status, resp_headers)
+                ctx.progress.record_api_mission(str(mission_id), passed)
+                mission_result = {"mission_id": mission_id, "passed": passed, "feedback": feedback}
+
+            self._send_json(
+                200,
+                {
+                    "status": status,
+                    "headers": resp_headers,
+                    "body": resp_body,
+                    "mission_result": mission_result,
+                },
+            )
+            return
+
+        if path == "/api/progress/reset":
+            ctx.progress.reset_progress()
+            self._send_json(200, {"ok": True})
+            return
+
+        self._send_json(404, {"error": "not_found"})
+
+    def do_PUT(self) -> None:  # noqa: N802
+        if self.path.startswith("/mock-api/"):
+            self._dispatch_mock_api("PUT")
+            return
+        self._send_json(405, {"error": "method_not_allowed"})
+
+    def do_PATCH(self) -> None:  # noqa: N802
+        if self.path.startswith("/mock-api/"):
+            self._dispatch_mock_api("PATCH")
+            return
+        self._send_json(405, {"error": "method_not_allowed"})
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        if self.path.startswith("/mock-api/"):
+            self._dispatch_mock_api("DELETE")
+            return
+        self._send_json(405, {"error": "method_not_allowed"})
+
+
+def create_server(host: str = "127.0.0.1", port: int = 8000, data_dir: str | Path = "data", verbose: bool = True) -> SimuladoHTTPServer:
+    ctx = SimuladoContext(data_dir)
+    srv = SimuladoHTTPServer((host, port), ctx)
+    srv.verbose = verbose  # type: ignore[attr-defined]
+    return srv

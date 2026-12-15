@@ -1,0 +1,246 @@
+"""End-to-end HTTP integration tests for the Web UI, Simulado API, and Mock Integration API."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+from simulado.server import create_server
+
+
+class TestWebAndMockApi(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmpdir = tempfile.TemporaryDirectory()
+        cls.server = create_server(host="127.0.0.1", port=0, data_dir=Path(cls._tmpdir.name), verbose=False)
+        cls.port = cls.server.server_address[1]
+        cls.base_url = f"http://127.0.0.1:{cls.port}"
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls._tmpdir.cleanup()
+
+    def setUp(self) -> None:
+        self.request("POST", "/api/mock-api/reset")
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        headers: dict[str, str] | None = None,
+        body: Any = None,
+    ) -> tuple[int, dict[str, str], str]:
+        data: bytes | None = None
+        req_headers = dict(headers or {})
+        if body is not None:
+            if isinstance(body, (dict, list)):
+                data = json.dumps(body).encode("utf-8")
+                req_headers.setdefault("Content-Type", "application/json")
+            else:
+                data = str(body).encode("utf-8")
+
+        req = urllib.request.Request(f"{self.base_url}{path}", data=data, headers=req_headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, dict(resp.headers.items()), resp.read().decode("utf-8")
+        except urllib.error.HTTPError as err:
+            try:
+                return err.code, dict(err.headers.items()), err.read().decode("utf-8")
+            finally:
+                err.close()
+
+    def test_frontend_routes_and_health(self) -> None:
+        st, _, html = self.request("GET", "/")
+        self.assertEqual(st, 200)
+        self.assertIn("Simulado Técnico: SQL Server & API", html)
+
+        st_js, _, js = self.request("GET", "/static/app.js")
+        self.assertEqual(st_js, 200)
+        self.assertIn("startQuiz", js)
+
+        st_h, _, body = self.request("GET", "/api/health")
+        self.assertEqual(st_h, 200)
+        data = json.loads(body)
+        self.assertEqual(data["status"], "ok")
+        self.assertEqual(data["questions"], 30)
+        self.assertEqual(data["sql_challenges"], 12)
+        self.assertEqual(data["api_missions"], 8)
+
+        st_sg, _, sg_body = self.request("GET", "/api/study-guides")
+        self.assertEqual(st_sg, 200)
+        guides = json.loads(sg_body)["guides"]
+        self.assertEqual(len(guides), 4)
+        self.assertTrue(all(g["markdown"].strip() and g["title"].strip() for g in guides))
+
+    def test_quiz_and_sql_endpoints_over_http(self) -> None:
+        st, _, body = self.request(
+            "POST",
+            "/api/quiz/submit",
+            body={"mode": "study", "category": "sql_queries", "duration_sec": 45, "answers": {"q-sql-01": 1, "q-sql-02": 1}},
+        )
+        self.assertEqual(st, 200)
+        res = json.loads(body)
+        self.assertEqual(res["score_pct"], 100.0)
+
+        st2, _, body2 = self.request(
+            "POST",
+            "/api/sql/challenge/check",
+            body={
+                "challenge_id": "sql-08",
+                "sql": (
+                    "SELECT PedidoId, DataPedido, ValorTotal FROM Pedidos "
+                    "WHERE DataPedido >= '2026-01-01' AND DataPedido < '2027-01-01' AND Status = 'PAGO' "
+                    "ORDER BY DataPedido, PedidoId"
+                ),
+            },
+        )
+        self.assertEqual(st2, 200)
+        self.assertTrue(json.loads(body2)["passed"])
+
+    def test_mock_api_auth_401_403_and_201(self) -> None:
+        # Missing auth -> 401
+        st, _, _ = self.request("GET", "/mock-api/v1/orders")
+        self.assertEqual(st, 401)
+
+        # Expired token -> 401
+        st, _, body = self.request("GET", "/mock-api/v1/orders", headers={"Authorization": "Bearer tok-expired-2025"})
+        self.assertEqual(st, 401)
+        self.assertIn("token_expired", body)
+
+        # Readonly token trying POST -> 403
+        st, _, _ = self.request(
+            "POST",
+            "/mock-api/v1/orders",
+            headers={"Authorization": "Bearer tok-readonly-2026"},
+            body={"customer_id": 1, "amount": 500, "currency": "BRL"},
+        )
+        self.assertEqual(st, 403)
+
+        # Admin token -> 201 Created
+        st, hdrs, body = self.request(
+            "POST",
+            "/mock-api/v1/orders",
+            headers={"Authorization": "Bearer tok-admin-2026"},
+            body={"customer_id": 1, "amount": 500, "currency": "BRL"},
+        )
+        self.assertEqual(st, 201)
+        self.assertIn("Location", hdrs)
+        self.assertEqual(json.loads(body)["amount"], 500.0)
+
+    def test_mock_api_400_vs_422_and_put_vs_patch_and_delete(self) -> None:
+        admin = {"Authorization": "Bearer tok-admin-2026", "Content-Type": "application/json"}
+
+        # Malformed JSON -> 400
+        st, _, _ = self.request("POST", "/mock-api/v1/orders", headers=admin, body="{broken json")
+        self.assertEqual(st, 400)
+
+        # Business validation error -> 422
+        st, _, _ = self.request("POST", "/mock-api/v1/orders", headers=admin, body={"customer_id": 1, "amount": -10, "currency": "ZZZ"})
+        self.assertEqual(st, 422)
+
+        # Partial PUT fails -> 422
+        st, _, _ = self.request("PUT", "/mock-api/v1/orders/108", headers=admin, body={"status": "PAGO"})
+        self.assertEqual(st, 422)
+
+        # Partial PATCH succeeds -> 200
+        st, _, body = self.request("PATCH", "/mock-api/v1/orders/108", headers=admin, body={"status": "PAGO"})
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(body)["status"], "PAGO")
+
+        # DELETE -> 204, second DELETE -> 404
+        st1, _, _ = self.request("DELETE", "/mock-api/v1/orders/113", headers=admin)
+        self.assertEqual(st1, 204)
+        st2, _, _ = self.request("DELETE", "/mock-api/v1/orders/113", headers=admin)
+        self.assertEqual(st2, 404)
+
+    def test_mock_api_idempotency_replay_and_409_conflict(self) -> None:
+        hdrs = {
+            "Authorization": "Bearer tok-admin-2026",
+            "Content-Type": "application/json",
+            "Idempotency-Key": "idem-test-001",
+        }
+        payload = {"order_id": 105, "amount": 3200.0, "method": "PIX"}
+
+        st1, h1, b1 = self.request("POST", "/mock-api/v1/payments", headers=hdrs, body=payload)
+        self.assertEqual(st1, 201)
+        self.assertEqual(h1.get("X-Idempotent-Replay"), "false")
+
+        # Replay with identical payload -> same payment_id + replay header
+        st2, h2, b2 = self.request("POST", "/mock-api/v1/payments", headers=hdrs, body=payload)
+        self.assertEqual(st2, 201)
+        self.assertEqual(h2.get("X-Idempotent-Replay"), "true")
+        self.assertEqual(json.loads(b1)["payment_id"], json.loads(b2)["payment_id"])
+
+        # Same Idempotency-Key with DIFFERENT payload -> 409 Conflict
+        st3, _, _ = self.request("POST", "/mock-api/v1/payments", headers=hdrs, body={"order_id": 105, "amount": 9999.0, "method": "PIX"})
+        self.assertEqual(st3, 409)
+
+    def test_mock_api_cursor_pagination_xml_and_flaky_retry(self) -> None:
+        # Cursor pagination
+        st1, _, b1 = self.request("GET", "/mock-api/v1/orders?limit=2", headers={"Authorization": "Bearer tok-readonly-2026"})
+        self.assertEqual(st1, 200)
+        p1 = json.loads(b1)
+        self.assertEqual(len(p1["items"]), 2)
+        next_cursor = p1["next_cursor"]
+        self.assertIsNotNone(next_cursor)
+
+        st2, _, b2 = self.request(
+            "GET",
+            f"/mock-api/v1/orders?limit=2&cursor={next_cursor}",
+            headers={"Authorization": "Bearer tok-readonly-2026"},
+        )
+        self.assertEqual(st2, 200)
+        p2 = json.loads(b2)
+        self.assertEqual(p2["pagination_mode"], "cursor")
+        self.assertGreater(p2["items"][0]["id"], next_cursor)
+
+        # XML + X-API-Key
+        st_xml, h_xml, xml_body = self.request(
+            "GET",
+            "/mock-api/v1/orders/101",
+            headers={"X-API-Key": "ak-partner-999", "Accept": "application/xml"},
+        )
+        self.assertEqual(st_xml, 200)
+        self.assertIn("application/xml", h_xml.get("Content-Type", ""))
+        self.assertIn("<Order>", xml_body)
+
+        # Flaky endpoint: 1st call -> 503 + Retry-After, 2nd call -> 200
+        admin = {"Authorization": "Bearer tok-admin-2026"}
+        sf1, hf1, _ = self.request("POST", "/mock-api/v1/flaky/sync?job_id=j1", headers=admin, body={"batch": "x"})
+        self.assertEqual(sf1, 503)
+        self.assertEqual(hf1.get("Retry-After"), "2")
+
+        sf2, _, bf2 = self.request("POST", "/mock-api/v1/flaky/sync?job_id=j1", headers=admin, body={"batch": "x"})
+        self.assertEqual(sf2, 200)
+        self.assertEqual(json.loads(bf2)["status"], "synced")
+
+    def test_missions_proxy_validation(self) -> None:
+        st, _, body = self.request(
+            "POST",
+            "/api/missions/proxy",
+            body={
+                "mission_id": "api-06",
+                "method": "GET",
+                "path": "/mock-api/v1/orders/101",
+                "headers": {"X-API-Key": "ak-partner-999", "Accept": "application/xml"},
+                "body": "",
+            },
+        )
+        self.assertEqual(st, 200)
+        data = json.loads(body)
+        self.assertEqual(data["status"], 200)
+        self.assertTrue(data["mission_result"]["passed"])
+
+
+if __name__ == "__main__":
+    unittest.main()

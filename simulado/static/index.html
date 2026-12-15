@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulado Técnico — SQL Server & Integração via API</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-mark">SQL</div>
+      <div>
+        <h1>Simulado Técnico: SQL Server & API</h1>
+        <p class="subtitle">Emulador SQLite T-SQL + Plano de Execução + Mock API Real</p>
+      </div>
+    </div>
+    <nav class="nav-tabs" aria-label="Navegação principal">
+      <button class="tab-btn active" data-tab="study">Material de Estudo</button>
+      <button class="tab-btn" data-tab="quiz">Simulado Quiz</button>
+      <button class="tab-btn" data-tab="sql-lab">Lab SQL Server</button>
+      <button class="tab-btn" data-tab="api-lab">Lab API & HTTP</button>
+      <button class="tab-btn" data-tab="flashcards">Flashcards & Guia</button>
+      <button class="tab-btn" data-tab="progress">Progresso</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- ==================== TAB 0: MATERIAL DE ESTUDO ==================== -->
+    <section id="tab-study" class="tab-panel active">
+      <div class="lab-layout">
+        <aside class="lab-sidebar">
+          <div class="card">
+            <h3>Apostilas Pré-Entrevista</h3>
+            <p class="muted small-text">Estude cada módulo antes de ir para o Quiz e os Laboratórios práticos.</p>
+            <div id="study-guides-list" class="list-stack"></div>
+          </div>
+          <div class="card">
+            <h3>Atalhos Rápidos</h3>
+            <div class="list-stack">
+              <button class="btn secondary" data-jump="sql-lab">Praticar no Lab SQL Server →</button>
+              <button class="btn secondary" data-jump="api-lab">Praticar no Lab API & HTTP →</button>
+              <button class="btn primary" data-jump="quiz">Ir para o Simulado Quiz →</button>
+            </div>
+          </div>
+        </aside>
+        <article class="card study-article" id="study-guide-content">
+          <p class="muted">Carregando material de estudo...</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 1: QUIZ ==================== -->
+    <section id="tab-quiz" class="tab-panel">
+      <div class="card toolbar-card">
+        <div class="toolbar-group">
+          <label for="quiz-category">Tema</label>
+          <select id="quiz-category">
+            <option value="all">Todos os temas (30 questões)</option>
+            <option value="sql_queries">SQL Server: Consultas & Otimização (10)</option>
+            <option value="sql_perf">SQL Server: Performance & Manutenção (10)</option>
+            <option value="api_integration">Integração via API & Troubleshooting (10)</option>
+          </select>
+        </div>
+        <div class="toolbar-group">
+          <label for="quiz-mode">Modo</label>
+          <select id="quiz-mode">
+            <option value="study">Modo Estudo (feedback imediato + dica de entrevista)</option>
+            <option value="exam">Modo Entrevista (cronometrado, resultado no final)</option>
+          </select>
+        </div>
+        <div class="toolbar-actions">
+          <button id="btn-start-quiz" class="btn primary">Iniciar Simulado</button>
+          <span id="quiz-timer" class="pill hidden">00:00</span>
+        </div>
+      </div>
+
+      <div id="quiz-stage" class="card">
+        <div class="empty-state">
+          <h2>Pronto para treinar para a entrevista?</h2>
+          <p>
+            Escolha um tema acima ou faça o simulado completo cobrindo <strong>Consultas SQL Server</strong>,
+            <strong>Performance / Planos / SARGability / Locks</strong> e <strong>Integrações via API</strong>.
+          </p>
+          <div class="quick-stats" id="home-quick-stats"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: SQL LAB ==================== -->
+    <section id="tab-sql-lab" class="tab-panel">
+      <div class="lab-layout">
+        <aside class="lab-sidebar">
+          <div class="card">
+            <div class="card-header-row">
+              <h3>Desafios Práticos (12)</h3>
+              <button id="btn-sql-free" class="btn small ghost" title="Modo Livre">Modo Livre</button>
+            </div>
+            <div id="sql-challenges-list" class="list-stack"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header-row">
+              <h3>Schema & Índices</h3>
+              <button id="btn-sql-reset" class="btn small danger-ghost">Resetar DB</button>
+            </div>
+            <p class="muted small-text" id="sql-engine-label">Carregando schema...</p>
+            <div id="sql-schema-tree" class="schema-tree"></div>
+          </div>
+        </aside>
+
+        <div class="lab-main">
+          <div id="sql-challenge-banner" class="card challenge-banner">
+            <div class="banner-top">
+              <div>
+                <span class="badge" id="sql-ch-cat">Modo Livre</span>
+                <span class="badge subtle" id="sql-ch-diff">Emulador T-SQL</span>
+              </div>
+              <div class="banner-actions">
+                <button id="btn-sql-hint" class="btn small ghost hidden">Ver Dica</button>
+                <button id="btn-sql-solution" class="btn small ghost hidden">Ver Gabarito</button>
+              </div>
+            </div>
+            <h2 id="sql-ch-title">Console SQL Server (Emulador SQLite)</h2>
+            <p id="sql-ch-desc">
+              Execute consultas reais (`SELECT`, CTE `WITH`, `ROW_NUMBER() OVER`, `ISNULL`, `COALESCE`, `TOP N`)
+              e inspecione o <strong>Plano de Execução</strong> e alertas de <strong>SARGability</strong>.
+            </p>
+            <div id="sql-ch-hint-box" class="callout info hidden"></div>
+          </div>
+
+          <div class="card editor-card">
+            <div class="editor-header">
+              <span>Editor T-SQL <span class="muted">(Ctrl+Enter para executar)</span></span>
+              <div class="editor-actions">
+                <button id="btn-sql-run" class="btn secondary">Executar Query</button>
+                <button id="btn-sql-check" class="btn primary hidden">Validar Desafio</button>
+              </div>
+            </div>
+            <textarea id="sql-editor" spellcheck="false" rows="9" placeholder="Escreva sua consulta T-SQL aqui..."></textarea>
+          </div>
+
+          <div id="sql-feedback" class="hidden"></div>
+
+          <div class="results-grid">
+            <div class="card">
+              <div class="card-header-row">
+                <h3>Resultado da Consulta</h3>
+                <span id="sql-meta" class="muted small-text"></span>
+              </div>
+              <div id="sql-compat-notes"></div>
+              <div id="sql-result-table" class="table-wrap">
+                <p class="muted">Execute uma consulta para visualizar as linhas retornadas.</p>
+              </div>
+            </div>
+
+            <div class="card">
+              <h3>Plano de Execução & SARGability</h3>
+              <div id="sql-plan-view">
+                <p class="muted">O plano de execução (`EXPLAIN QUERY PLAN` mapeado para SQL Server) aparecerá aqui.</p>
+              </div>
+              <div id="sql-findings-view" class="findings-stack"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: API LAB ==================== -->
+    <section id="tab-api-lab" class="tab-panel">
+      <div class="lab-layout">
+        <aside class="lab-sidebar">
+          <div class="card">
+            <div class="card-header-row">
+              <h3>Missões API (8)</h3>
+              <button id="btn-api-reset" class="btn small danger-ghost">Resetar Mock</button>
+            </div>
+            <div id="api-missions-list" class="list-stack"></div>
+          </div>
+
+          <div class="card">
+            <h3>Credenciais da Mock API</h3>
+            <ul class="cred-list">
+              <li><strong>Admin (Escrita/Delete):</strong><br /><code>Bearer tok-admin-2026</code></li>
+              <li><strong>Read-Only (403 em escrita):</strong><br /><code>Bearer tok-readonly-2026</code></li>
+              <li><strong>Expirado (401):</strong><br /><code>Bearer tok-expired-2025</code></li>
+              <li><strong>ERP Legado (API Key):</strong><br /><code>X-API-Key: ak-partner-999</code></li>
+            </ul>
+            <p class="muted small-text">
+              Dica: teste também <code>X-Simulate-Status: 429</code> ou <code>500</code> nos headers!
+            </p>
+          </div>
+        </aside>
+
+        <div class="lab-main">
+          <div class="card challenge-banner">
+            <div class="banner-top">
+              <div>
+                <span class="badge" id="api-ms-topic">API Playground</span>
+                <span class="badge subtle" id="api-ms-diff">Mock HTTP Real</span>
+              </div>
+              <button id="btn-api-hint" class="btn small ghost hidden">Ver Dica</button>
+            </div>
+            <h2 id="api-ms-title">Selecione uma missão à esquerda ou teste livremente</h2>
+            <p id="api-ms-scenario">
+              Envie requisições reais para <code>/mock-api/v1/orders</code>, <code>/mock-api/v1/payments</code>
+              e <code>/mock-api/v1/flaky/sync</code> para praticar status codes, auth, paginação, XML e idempotência.
+            </p>
+            <div id="api-ms-hint-box" class="callout info hidden"></div>
+          </div>
+
+          <div class="card">
+            <div class="http-bar">
+              <select id="api-method">
+                <option value="GET">GET</option>
+                <option value="POST">POST</option>
+                <option value="PUT">PUT</option>
+                <option value="PATCH">PATCH</option>
+                <option value="DELETE">DELETE</option>
+              </select>
+              <input id="api-path" type="text" value="/mock-api/v1/orders?limit=2" placeholder="/mock-api/v1/orders" />
+              <button id="btn-api-send" class="btn primary">Enviar Requisição</button>
+            </div>
+
+            <div class="api-inputs-grid">
+              <div>
+                <label class="field-label" for="api-headers">Headers HTTP (JSON)</label>
+                <textarea id="api-headers" rows="6" spellcheck="false">{
+  "Authorization": "Bearer tok-readonly-2026"
+}</textarea>
+              </div>
+              <div>
+                <label class="field-label" for="api-body">Body (JSON ou vazio para GET/DELETE)</label>
+                <textarea id="api-body" rows="6" spellcheck="false"></textarea>
+              </div>
+            </div>
+          </div>
+
+          <div id="api-mission-feedback" class="hidden"></div>
+
+          <div class="card">
+            <div class="card-header-row">
+              <h3>Resposta HTTP</h3>
+              <div id="api-resp-meta"></div>
+            </div>
+            <div class="api-resp-grid">
+              <div>
+                <div class="field-label">Headers de Resposta</div>
+                <pre id="api-resp-headers" class="code-box">Nenhuma requisição enviada ainda.</pre>
+              </div>
+              <div>
+                <div class="field-label">Payload de Resposta</div>
+                <pre id="api-resp-body" class="code-box"></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: FLASHCARDS ==================== -->
+    <section id="tab-flashcards" class="tab-panel">
+      <div class="card toolbar-card">
+        <div class="toolbar-group">
+          <label for="fc-category">Filtrar Flashcards</label>
+          <select id="fc-category">
+            <option value="all">Todos os temas</option>
+            <option value="sql_queries">SQL Consultas & Otimização</option>
+            <option value="sql_perf">SQL Performance & Manutenção</option>
+            <option value="api_integration">Integração via API</option>
+          </select>
+        </div>
+        <p class="muted small-text">Clique em qualquer card para revelar a resposta esperada pelo entrevistador.</p>
+      </div>
+      <div id="flashcards-grid" class="flashcards-grid"></div>
+
+      <div class="card cheatsheet-card">
+        <h2>Tabela Rápida de Entrevista — Códigos HTTP & Decisão de Retry</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Status</th>
+                <th>Significado</th>
+                <th>Quando ocorre</th>
+                <th>Fazer Retry?</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><span class="status-pill s2">200 / 201 / 204</span></td><td>Sucesso</td><td>OK / Recurso criado / Sem conteúdo (DELETE)</td><td>Não</td></tr>
+              <tr><td><span class="status-pill s4">400 Bad Request</span></td><td>Sintaxe inválida</td><td>JSON malformado, parâmetro de query inválido</td><td>Não (corrigir payload)</td></tr>
+              <tr><td><span class="status-pill s4">401 Unauthorized</span></td><td>Não autenticado</td><td>Token ausente, inválido ou expirado</td><td>Só após renovar token</td></tr>
+              <tr><td><span class="status-pill s4">403 Forbidden</span></td><td>Sem permissão</td><td>Token válido, mas sem escopo/role necessária</td><td>Não</td></tr>
+              <tr><td><span class="status-pill s4">404 Not Found</span></td><td>Não encontrado</td><td>ID ou rota inexistente</td><td>Não</td></tr>
+              <tr><td><span class="status-pill s4">409 Conflict</span></td><td>Conflito de estado</td><td>Duplicidade ou <code>Idempotency-Key</code> com payload divergente</td><td>Não (reconciliar estado)</td></tr>
+              <tr><td><span class="status-pill s4">422 Unprocessable</span></td><td>Regra/Validação</td><td>JSON válido, mas valor negativo ou status inválido</td><td>Não (corrigir dados)</td></tr>
+              <tr><td><span class="status-pill s4">429 Too Many Req</span></td><td>Rate Limit</td><td>Cota excedida</td><td>Sim, respeitando <code>Retry-After</code></td></tr>
+              <tr><td><span class="status-pill s5">500 / 502 / 503 / 504</span></td><td>Falha no servidor</td><td>Erro interno, gateway ou timeout upstream</td><td>Sim (Backoff + Jitter + Idempotência)</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 5: PROGRESS ==================== -->
+    <section id="tab-progress" class="tab-panel">
+      <div class="stats-row" id="progress-cards"></div>
+      <div class="card">
+        <div class="card-header-row">
+          <h2>Histórico de Simulados</h2>
+          <button id="btn-progress-reset" class="btn small danger-ghost">Zerar Progresso</button>
+        </div>
+        <div id="progress-history" class="table-wrap"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

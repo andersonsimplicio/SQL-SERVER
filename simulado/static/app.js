@@ -1,0 +1,765 @@
+/* Simulado Técnico — Frontend Controller (Vanilla JS, zero dependencies) */
+
+const state = {
+  quiz: {
+    questions: [],
+    index: 0,
+    answers: {},
+    mode: "study",
+    category: "all",
+    startedAt: null,
+    timerId: null,
+    submitted: false,
+  },
+  sqlChallenges: [],
+  activeSqlChallenge: null,
+  apiMissions: [],
+  activeApiMission: null,
+  flashcards: [],
+  studyGuides: [],
+  activeStudyGuide: null,
+};
+
+// -------------------- Helpers --------------------
+function esc(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function fmtInline(text) {
+  return esc(text)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+}
+
+function renderMarkdown(md) {
+  const lines = String(md || "").replace(/\r\n/g, "\n").split("\n");
+  const out = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (!trimmed) { i++; continue; }
+
+    // Fenced code block
+    if (trimmed.startsWith("```")) {
+      const codeLines = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith("```")) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      i++;
+      out.push(`<pre><code>${esc(codeLines.join("\n"))}</code></pre>`);
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^---+$/.test(trimmed)) { out.push("<hr/>"); i++; continue; }
+
+    // Headings
+    const h = trimmed.match(/^(#{1,3})\s+(.*)$/);
+    if (h) {
+      const lvl = h[1].length;
+      out.push(`<h${lvl}>${fmtInline(h[2])}</h${lvl}>`);
+      i++;
+      continue;
+    }
+
+    // Blockquote
+    if (trimmed.startsWith("> ")) {
+      const bq = [];
+      while (i < lines.length && lines[i].trim().startsWith("> ")) {
+        bq.push(fmtInline(lines[i].trim().slice(2)));
+        i++;
+      }
+      out.push(`<blockquote>${bq.join("<br/>")}</blockquote>`);
+      continue;
+    }
+
+    // Pipe table
+    if (trimmed.startsWith("|") && i + 1 < lines.length && /^\|[\s:|-]+\|$/.test(lines[i + 1].trim())) {
+      const parseRow = (r) => r.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+      const headers = parseRow(lines[i]);
+      i += 2;
+      const bodyRows = [];
+      while (i < lines.length && lines[i].trim().startsWith("|")) {
+        bodyRows.push(parseRow(lines[i]));
+        i++;
+      }
+      const ths = headers.map((c) => `<th>${fmtInline(c)}</th>`).join("");
+      const trs = bodyRows.map((r) => `<tr>${r.map((c) => `<td>${fmtInline(c)}</td>`).join("")}</tr>`).join("");
+      out.push(`<div class="table-wrap"><table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>`);
+      continue;
+    }
+
+    // Unordered list
+    if (/^[-*]\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        items.push(`<li>${fmtInline(lines[i].trim().replace(/^[-*]\s+/, ""))}</li>`);
+        i++;
+      }
+      out.push(`<ul>${items.join("")}</ul>`);
+      continue;
+    }
+
+    // Ordered list
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        items.push(`<li>${fmtInline(lines[i].trim().replace(/^\d+\.\s+/, ""))}</li>`);
+        i++;
+      }
+      out.push(`<ol>${items.join("")}</ol>`);
+      continue;
+    }
+
+    // Paragraph
+    const para = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !lines[i].trim().startsWith("```") &&
+      !lines[i].trim().startsWith("#") &&
+      !lines[i].trim().startsWith("> ") &&
+      !lines[i].trim().startsWith("|") &&
+      !/^[-*]\s+/.test(lines[i].trim()) &&
+      !/^\d+\.\s+/.test(lines[i].trim()) &&
+      !/^---+$/.test(lines[i].trim())
+    ) {
+      para.push(fmtInline(lines[i].trim()));
+      i++;
+    }
+    out.push(`<p>${para.join(" ")}</p>`);
+  }
+
+  return out.join("\n");
+}
+
+async function apiFetch(url, options = {}) {
+  const res = await fetch(url, {
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    ...options,
+  });
+  return res.json();
+}
+
+function statusClass(code) {
+  if (code >= 200 && code < 300) return "s2";
+  if (code >= 400 && code < 500) return "s4";
+  return "s5";
+}
+
+// -------------------- Navigation --------------------
+function switchTab(target) {
+  document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === target));
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${target}`));
+  if (target === "study" && state.studyGuides.length === 0) initStudyGuides();
+  if (target === "progress") loadProgress();
+  if (target === "sql-lab" && state.sqlChallenges.length === 0) initSqlLab();
+  if (target === "api-lab" && state.apiMissions.length === 0) initApiLab();
+  if (target === "flashcards" && state.flashcards.length === 0) initFlashcards();
+}
+
+document.querySelectorAll(".tab-btn").forEach((btn) => {
+  btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+});
+
+document.querySelectorAll("[data-jump]").forEach((btn) => {
+  btn.addEventListener("click", () => switchTab(btn.dataset.jump));
+});
+
+// ==================== 0. STUDY GUIDES ====================
+async function initStudyGuides() {
+  const data = await apiFetch("/api/study-guides");
+  state.studyGuides = data.guides || [];
+  renderStudyGuidesList();
+  if (!state.activeStudyGuide && state.studyGuides.length > 0) {
+    selectStudyGuide(state.studyGuides[0]);
+  }
+}
+
+function renderStudyGuidesList() {
+  const el = document.getElementById("study-guides-list");
+  if (!el) return;
+  el.innerHTML = state.studyGuides
+    .map((g) => {
+      const active = state.activeStudyGuide && state.activeStudyGuide.id === g.id;
+      return `<button class="list-item ${active ? "active" : ""}" data-gid="${esc(g.id)}"><span>${esc(g.title)}</span></button>`;
+    })
+    .join("");
+  el.querySelectorAll(".list-item").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const guide = state.studyGuides.find((x) => x.id === btn.dataset.gid);
+      if (guide) selectStudyGuide(guide);
+    });
+  });
+}
+
+function selectStudyGuide(guide) {
+  state.activeStudyGuide = guide;
+  document.getElementById("study-guide-content").innerHTML = renderMarkdown(guide.markdown);
+  renderStudyGuidesList();
+}
+
+// ==================== 1. QUIZ ENGINE ====================
+function stopQuizTimer() {
+  if (state.quiz.timerId) {
+    clearInterval(state.quiz.timerId);
+    state.quiz.timerId = null;
+  }
+}
+
+function formatTime(sec) {
+  const m = String(Math.floor(sec / 60)).padStart(2, "0");
+  const s = String(sec % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+async function startQuiz() {
+  stopQuizTimer();
+  const category = document.getElementById("quiz-category").value;
+  const mode = document.getElementById("quiz-mode").value;
+  const data = await apiFetch(`/api/quiz/questions?category=${encodeURIComponent(category)}`);
+
+  state.quiz = {
+    questions: data.questions,
+    index: 0,
+    answers: {},
+    mode,
+    category,
+    startedAt: Date.now(),
+    timerId: null,
+    submitted: false,
+  };
+
+  const timerEl = document.getElementById("quiz-timer");
+  timerEl.classList.remove("hidden");
+  timerEl.textContent = "00:00";
+  state.quiz.timerId = setInterval(() => {
+    const elapsed = Math.floor((Date.now() - state.quiz.startedAt) / 1000);
+    timerEl.textContent = formatTime(elapsed);
+  }, 1000);
+
+  renderQuizQuestion();
+}
+
+function renderQuizQuestion() {
+  const stage = document.getElementById("quiz-stage");
+  const qList = state.quiz.questions;
+  const q = qList[state.quiz.index];
+  if (!q) return;
+
+  const chosen = state.quiz.answers[q.id];
+  const answered = chosen !== undefined;
+  const reveal = state.quiz.mode === "study" && answered;
+  const pct = Math.round(((state.quiz.index + 1) / qList.length) * 100);
+
+  const optionsHtml = q.options
+    .map((opt, idx) => {
+      let cls = "option-btn";
+      if (reveal) {
+        if (idx === q.correct) cls += " correct";
+        else if (idx === chosen) cls += " wrong";
+      } else if (idx === chosen) {
+        cls += " selected";
+      }
+      const letter = String.fromCharCode(65 + idx);
+      return `<button class="${cls}" data-opt="${idx}" ${reveal ? "disabled" : ""}><strong>${letter})</strong> ${fmtInline(opt)}</button>`;
+    })
+    .join("");
+
+  let feedbackHtml = "";
+  if (reveal) {
+    const isRight = chosen === q.correct;
+    feedbackHtml = `
+      <div class="callout ${isRight ? "success" : "error"}">
+        <strong>${isRight ? "Correto!" : "Resposta incorreta."}</strong>
+        <p style="margin:6px 0">${fmtInline(q.explanation)}</p>
+        <p style="margin:6px 0 0"><strong>Dica de Entrevista:</strong> ${fmtInline(q.interview_tip)}</p>
+      </div>`;
+  }
+
+  const isLast = state.quiz.index === qList.length - 1;
+  const answeredCount = Object.keys(state.quiz.answers).length;
+
+  stage.innerHTML = `
+    <div class="quiz-header">
+      <div>
+        <span class="badge">${esc(q.topic)}</span>
+        <span class="badge subtle">${esc(q.difficulty)}</span>
+      </div>
+      <span class="muted small-text">Questão ${state.quiz.index + 1} de ${qList.length} (${answeredCount} respondidas)</span>
+    </div>
+    <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
+    <h2>${fmtInline(q.question)}</h2>
+    ${q.code ? `<pre class="quiz-code">${esc(q.code)}</pre>` : ""}
+    <div class="options-list">${optionsHtml}</div>
+    ${feedbackHtml}
+    <div class="quiz-footer">
+      <button id="btn-q-prev" class="btn ghost" ${state.quiz.index === 0 ? "disabled" : ""}>Anterior</button>
+      <div style="display:flex;gap:8px">
+        ${!isLast ? `<button id="btn-q-next" class="btn secondary">Próxima</button>` : ""}
+        <button id="btn-q-finish" class="btn primary">${isLast ? "Finalizar & Ver Resultado" : "Encerrar Agora"}</button>
+      </div>
+    </div>
+  `;
+
+  stage.querySelectorAll(".option-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.quiz.answers[q.id] = Number(btn.dataset.opt);
+      renderQuizQuestion();
+    });
+  });
+  const prevBtn = document.getElementById("btn-q-prev");
+  if (prevBtn) prevBtn.addEventListener("click", () => { state.quiz.index--; renderQuizQuestion(); });
+  const nextBtn = document.getElementById("btn-q-next");
+  if (nextBtn) nextBtn.addEventListener("click", () => { state.quiz.index++; renderQuizQuestion(); });
+  document.getElementById("btn-q-finish").addEventListener("click", finishQuiz);
+}
+
+async function finishQuiz() {
+  stopQuizTimer();
+  const durationSec = Math.floor((Date.now() - state.quiz.startedAt) / 1000);
+  const res = await apiFetch("/api/quiz/submit", {
+    method: "POST",
+    body: JSON.stringify({
+      mode: state.quiz.mode,
+      category: state.quiz.category,
+      duration_sec: durationSec,
+      answers: state.quiz.answers,
+    }),
+  });
+
+  const stage = document.getElementById("quiz-stage");
+  const reviewHtml = state.quiz.questions
+    .map((q, idx) => {
+      const chosen = state.quiz.answers[q.id];
+      const isRight = chosen === q.correct;
+      const statusLabel = chosen === undefined ? "Não respondida" : isRight ? "Acertou" : "Errou";
+      const cls = isRight ? "success" : "error";
+      return `
+        <div class="callout ${cls}">
+          <strong>#${idx + 1} [${esc(q.topic)}] — ${statusLabel}</strong>
+          <p style="margin:5px 0">${fmtInline(q.question)}</p>
+          <p style="margin:4px 0" class="small-text">
+            <strong>Correta:</strong> ${fmtInline(q.options[q.correct])}
+            ${chosen !== undefined && !isRight ? `<br/><strong>Sua escolha:</strong> ${fmtInline(q.options[chosen])}` : ""}
+          </p>
+          <p style="margin:4px 0 0" class="small-text">${fmtInline(q.explanation)}</p>
+        </div>`;
+    })
+    .join("");
+
+  stage.innerHTML = `
+    <div style="text-align:center;margin-bottom:16px">
+      <h2>Resultado do Simulado: ${res.score_pct}%</h2>
+      <p class="muted">${res.correct} de ${res.total} questões respondidas corretas — Tempo: ${formatTime(durationSec)}</p>
+      <button id="btn-retry-quiz" class="btn primary">Fazer Novo Simulado</button>
+    </div>
+    <h3>Revisão Completa</h3>
+    ${reviewHtml}
+  `;
+  document.getElementById("btn-retry-quiz").addEventListener("click", startQuiz);
+  refreshQuickStats();
+}
+
+document.getElementById("btn-start-quiz").addEventListener("click", startQuiz);
+
+// ==================== 2. SQL SERVER LAB ====================
+async function initSqlLab() {
+  await Promise.all([loadSqlSchema(), loadSqlChallenges()]);
+}
+
+async function loadSqlSchema() {
+  const schema = await apiFetch("/api/sql/schema");
+  document.getElementById("sql-engine-label").textContent = schema.engine;
+  const tree = document.getElementById("sql-schema-tree");
+  tree.innerHTML = schema.tables
+    .map((t) => {
+      const cols = t.columns
+        .map((c) => `<li>${esc(c.name)} <span class="muted">${esc(c.type)}${c.pk ? " PK" : ""}${c.notnull ? "" : " NULL"}</span></li>`)
+        .join("");
+      const idxs = t.indexes
+        .map((ix) => `<div class="schema-idx">IDX ${esc(ix.name)} (${esc(ix.columns.join(", "))})</div>`)
+        .join("");
+      return `
+        <details class="schema-table">
+          <summary>${esc(t.name)} <span class="muted">(${t.row_count} linhas)</span></summary>
+          <ul class="schema-cols">${cols}</ul>
+          ${idxs}
+        </details>`;
+    })
+    .join("");
+}
+
+async function loadSqlChallenges() {
+  const data = await apiFetch("/api/sql/challenges");
+  state.sqlChallenges = data.challenges;
+  renderSqlChallengesList();
+  if (!state.activeSqlChallenge && state.sqlChallenges.length > 0) {
+    selectSqlChallenge(state.sqlChallenges[0]);
+  }
+}
+
+function renderSqlChallengesList() {
+  const el = document.getElementById("sql-challenges-list");
+  el.innerHTML = state.sqlChallenges
+    .map((c) => {
+      const active = state.activeSqlChallenge && state.activeSqlChallenge.id === c.id;
+      return `
+        <button class="list-item ${active ? "active" : ""}" data-cid="${c.id}">
+          <span>${esc(c.title)}</span>
+          ${c.solved ? '<span class="check-dot" title="Resolvido">✓</span>' : ""}
+        </button>`;
+    })
+    .join("");
+  el.querySelectorAll(".list-item").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const ch = state.sqlChallenges.find((x) => x.id === btn.dataset.cid);
+      if (ch) selectSqlChallenge(ch);
+    });
+  });
+}
+
+function selectSqlChallenge(ch) {
+  state.activeSqlChallenge = ch;
+  document.getElementById("sql-ch-cat").textContent = ch ? ch.category : "Modo Livre";
+  document.getElementById("sql-ch-diff").textContent = ch ? ch.difficulty : "Emulador T-SQL";
+  document.getElementById("sql-ch-title").textContent = ch ? ch.title : "Console SQL Server Livre";
+  document.getElementById("sql-ch-desc").innerHTML = ch
+    ? fmtInline(ch.description)
+    : "Execute qualquer consulta T-SQL (`SELECT`, `WITH`, `ROW_NUMBER() OVER`, `ISNULL`, `TOP N`) no banco real SQLite.";
+  document.getElementById("sql-editor").value = ch ? ch.starter_sql : "SELECT TOP 5 PedidoId, ClienteId, DataPedido, ValorTotal\nFROM Pedidos\nWHERE DataPedido >= '2026-01-01' AND DataPedido < '2027-01-01'\nORDER BY ValorTotal DESC;";
+
+  document.getElementById("btn-sql-hint").classList.toggle("hidden", !ch);
+  document.getElementById("btn-sql-solution").classList.toggle("hidden", !ch);
+  document.getElementById("btn-sql-check").classList.toggle("hidden", !ch);
+  document.getElementById("sql-ch-hint-box").classList.add("hidden");
+  document.getElementById("sql-feedback").classList.add("hidden");
+  renderSqlChallengesList();
+}
+
+function renderSqlExecution(res) {
+  const tableDiv = document.getElementById("sql-result-table");
+  const planDiv = document.getElementById("sql-plan-view");
+  const findingsDiv = document.getElementById("sql-findings-view");
+  const compatDiv = document.getElementById("sql-compat-notes");
+  const meta = document.getElementById("sql-meta");
+
+  compatDiv.innerHTML = (res.compat_notes || [])
+    .map((n) => `<div class="callout info small-text" style="margin:0 0 10px">${fmtInline(n)}</div>`)
+    .join("");
+
+  if (!res.ok) {
+    meta.textContent = "Erro";
+    tableDiv.innerHTML = `<div class="callout error">${esc(res.error)}</div>`;
+    planDiv.innerHTML = `<p class="muted">Corrija a consulta para gerar o plano de execução.</p>`;
+    findingsDiv.innerHTML = "";
+    return;
+  }
+
+  meta.textContent = `${res.row_count} linha(s) em ${res.elapsed_ms} ms`;
+
+  if (res.rows.length === 0) {
+    tableDiv.innerHTML = `<p class="muted">Consulta executada com sucesso, mas retornou 0 linhas.</p>`;
+  } else {
+    const thead = res.columns.map((c) => `<th>${esc(c)}</th>`).join("");
+    const tbody = res.rows
+      .map(
+        (r) =>
+          `<tr>${r
+            .map((cell) => (cell === null ? `<td class="null-cell">NULL</td>` : `<td>${esc(cell)}</td>`))
+            .join("")}</tr>`
+      )
+      .join("");
+    tableDiv.innerHTML = `<table><thead><tr>${thead}</tr></thead><tbody>${tbody}</tbody></table>`;
+  }
+
+  planDiv.innerHTML = (res.execution_plan || [])
+    .map(
+      (p) => `
+      <div class="plan-node ${esc(p.severity)}">
+        <div class="plan-op">${esc(p.sql_server_op)} <span class="muted small-text">— ${esc(p.cost_hint)}</span></div>
+        <div class="plan-detail">${esc(p.sqlite_detail)}</div>
+      </div>`
+    )
+    .join("");
+
+  findingsDiv.innerHTML = (res.findings || [])
+    .map(
+      (f) => `
+      <div class="callout ${esc(f.level)} small-text">
+        <strong>${esc(f.topic)}:</strong> ${fmtInline(f.message)}
+      </div>`
+    )
+    .join("");
+}
+
+async function runSql() {
+  const sql = document.getElementById("sql-editor").value;
+  document.getElementById("sql-feedback").classList.add("hidden");
+  const res = await apiFetch("/api/sql/execute", { method: "POST", body: JSON.stringify({ sql }) });
+  renderSqlExecution(res);
+}
+
+async function checkSql() {
+  if (!state.activeSqlChallenge) return;
+  const sql = document.getElementById("sql-editor").value;
+  const res = await apiFetch("/api/sql/challenge/check", {
+    method: "POST",
+    body: JSON.stringify({ challenge_id: state.activeSqlChallenge.id, sql }),
+  });
+  if (res.execution) renderSqlExecution(res.execution);
+
+  const fb = document.getElementById("sql-feedback");
+  fb.classList.remove("hidden");
+  fb.innerHTML = `
+    <div class="callout ${res.passed ? "success" : "warning"}" style="margin-bottom:14px">
+      <strong>${res.passed ? "Desafio Aprovado!" : "Ajuste necessário:"}</strong> ${fmtInline(res.feedback || res.error)}
+      ${res.explanation ? `<p style="margin:6px 0 0" class="small-text">${fmtInline(res.explanation)}</p>` : ""}
+    </div>`;
+
+  if (res.passed) {
+    state.activeSqlChallenge.solved = true;
+    renderSqlChallengesList();
+    refreshQuickStats();
+  }
+}
+
+document.getElementById("btn-sql-run").addEventListener("click", runSql);
+document.getElementById("btn-sql-check").addEventListener("click", checkSql);
+document.getElementById("btn-sql-free").addEventListener("click", () => selectSqlChallenge(null));
+document.getElementById("btn-sql-hint").addEventListener("click", () => {
+  if (!state.activeSqlChallenge) return;
+  const box = document.getElementById("sql-ch-hint-box");
+  box.innerHTML = `<strong>Dica:</strong> ${fmtInline(state.activeSqlChallenge.hint)}`;
+  box.classList.toggle("hidden");
+});
+document.getElementById("btn-sql-solution").addEventListener("click", () => {
+  if (!state.activeSqlChallenge) return;
+  document.getElementById("sql-editor").value = state.activeSqlChallenge.solution_sql;
+});
+document.getElementById("btn-sql-reset").addEventListener("click", async () => {
+  await apiFetch("/api/sql/reset", { method: "POST" });
+  await loadSqlSchema();
+});
+document.getElementById("sql-editor").addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+    e.preventDefault();
+    runSql();
+  }
+});
+
+// ==================== 3. API INTEGRATION LAB ====================
+async function initApiLab() {
+  const data = await apiFetch("/api/missions");
+  state.apiMissions = data.missions;
+  renderApiMissionsList();
+  if (!state.activeApiMission && state.apiMissions.length > 0) {
+    selectApiMission(state.apiMissions[0]);
+  }
+}
+
+function renderApiMissionsList() {
+  const el = document.getElementById("api-missions-list");
+  el.innerHTML = state.apiMissions
+    .map((m) => {
+      const active = state.activeApiMission && state.activeApiMission.id === m.id;
+      return `
+        <button class="list-item ${active ? "active" : ""}" data-mid="${m.id}">
+          <span>${esc(m.title)}</span>
+          ${m.solved ? '<span class="check-dot" title="Concluída">✓</span>' : ""}
+        </button>`;
+    })
+    .join("");
+  el.querySelectorAll(".list-item").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const ms = state.apiMissions.find((x) => x.id === btn.dataset.mid);
+      if (ms) selectApiMission(ms);
+    });
+  });
+}
+
+function selectApiMission(ms) {
+  state.activeApiMission = ms;
+  document.getElementById("api-ms-topic").textContent = ms.topic;
+  document.getElementById("api-ms-diff").textContent = ms.difficulty;
+  document.getElementById("api-ms-title").textContent = ms.title;
+  document.getElementById("api-ms-scenario").innerHTML = fmtInline(ms.scenario);
+  document.getElementById("api-method").value = ms.preset.method;
+  document.getElementById("api-path").value = ms.preset.path;
+  document.getElementById("api-headers").value = JSON.stringify(ms.preset.headers, null, 2);
+  document.getElementById("api-body").value = ms.preset.body || "";
+  document.getElementById("btn-api-hint").classList.remove("hidden");
+  document.getElementById("api-ms-hint-box").classList.add("hidden");
+  document.getElementById("api-mission-feedback").classList.add("hidden");
+  renderApiMissionsList();
+}
+
+async function sendApiRequest() {
+  const method = document.getElementById("api-method").value;
+  const path = document.getElementById("api-path").value.trim();
+  const body = document.getElementById("api-body").value;
+  let headers = {};
+  try {
+    const rawH = document.getElementById("api-headers").value.trim();
+    headers = rawH ? JSON.parse(rawH) : {};
+  } catch {
+    alert("Headers HTTP precisam ser um JSON válido (ex.: {\"Authorization\": \"Bearer tok-admin-2026\"}).");
+    return;
+  }
+
+  const t0 = performance.now();
+  const res = await apiFetch("/api/missions/proxy", {
+    method: "POST",
+    body: JSON.stringify({
+      method,
+      path,
+      headers,
+      body,
+      mission_id: state.activeApiMission ? state.activeApiMission.id : null,
+    }),
+  });
+  const ms = Math.round(performance.now() - t0);
+
+  if (res.error) {
+    document.getElementById("api-resp-meta").innerHTML = `<span class="status-pill s4">Erro</span>`;
+    document.getElementById("api-resp-body").textContent = res.message || res.error;
+    return;
+  }
+
+  document.getElementById("api-resp-meta").innerHTML = `
+    <span class="status-pill ${statusClass(res.status)}">HTTP ${res.status}</span>
+    <span class="muted small-text" style="margin-left:8px">${ms} ms</span>`;
+  document.getElementById("api-resp-headers").textContent = Object.entries(res.headers || {})
+    .map(([k, v]) => `${k}: ${v}`)
+    .join("\n");
+  document.getElementById("api-resp-body").textContent = res.body || "(204 No Content — corpo vazio)";
+
+  if (res.mission_result) {
+    const mr = res.mission_result;
+    const fb = document.getElementById("api-mission-feedback");
+    fb.classList.remove("hidden");
+    fb.innerHTML = `
+      <div class="callout ${mr.passed ? "success" : "info"}" style="margin-bottom:14px">
+        <strong>${mr.passed ? "Missão Concluída!" : "Progresso da Missão:"}</strong> ${fmtInline(mr.feedback)}
+      </div>`;
+    if (mr.passed && state.activeApiMission) {
+      state.activeApiMission.solved = true;
+      renderApiMissionsList();
+      refreshQuickStats();
+    }
+  }
+}
+
+document.getElementById("btn-api-send").addEventListener("click", sendApiRequest);
+document.getElementById("btn-api-hint").addEventListener("click", () => {
+  if (!state.activeApiMission) return;
+  const box = document.getElementById("api-ms-hint-box");
+  box.innerHTML = `<strong>Dica:</strong> ${fmtInline(state.activeApiMission.hint)}`;
+  box.classList.toggle("hidden");
+});
+document.getElementById("btn-api-reset").addEventListener("click", async () => {
+  await apiFetch("/api/mock-api/reset", { method: "POST" });
+  document.getElementById("api-mission-feedback").classList.add("hidden");
+});
+
+// ==================== 4. FLASHCARDS ====================
+async function initFlashcards() {
+  const data = await apiFetch("/api/flashcards");
+  state.flashcards = data.flashcards;
+  renderFlashcards();
+}
+
+function renderFlashcards() {
+  const cat = document.getElementById("fc-category").value;
+  const filtered = cat === "all" ? state.flashcards : state.flashcards.filter((f) => f.category === cat);
+  const grid = document.getElementById("flashcards-grid");
+  grid.innerHTML = filtered
+    .map(
+      (f, idx) => `
+      <article class="flashcard" data-idx="${idx}">
+        <span class="badge">${esc(f.category)}</span>
+        <h3>${fmtInline(f.question)}</h3>
+        <p class="muted small-text fc-prompt">Clique para revelar resposta...</p>
+        <div class="flashcard-answer hidden">
+          <p style="margin:0 0 8px">${fmtInline(f.answer)}</p>
+          <p class="muted small-text" style="margin:0"><strong>Dica:</strong> ${fmtInline(f.tip)}</p>
+        </div>
+      </article>`
+    )
+    .join("");
+  grid.querySelectorAll(".flashcard").forEach((card) => {
+    card.addEventListener("click", () => {
+      card.querySelector(".flashcard-answer").classList.toggle("hidden");
+      card.querySelector(".fc-prompt").classList.toggle("hidden");
+    });
+  });
+}
+
+document.getElementById("fc-category").addEventListener("change", renderFlashcards);
+
+// ==================== 5. PROGRESS ====================
+async function refreshQuickStats() {
+  const p = await apiFetch("/api/progress");
+  const qs = document.getElementById("home-quick-stats");
+  if (qs) {
+    qs.innerHTML = `
+      <div class="stat-chip"><strong>${p.quiz_avg_score}%</strong><span>Média nos Simulados</span></div>
+      <div class="stat-chip"><strong>${p.sql_solved_count} / ${p.sql_total}</strong><span>Desafios SQL Resolvidos</span></div>
+      <div class="stat-chip"><strong>${p.api_solved_count} / ${p.api_total}</strong><span>Missões API Concluídas</span></div>`;
+  }
+}
+
+async function loadProgress() {
+  const p = await apiFetch("/api/progress");
+  document.getElementById("progress-cards").innerHTML = `
+    <div class="stat-card"><div class="big">${p.quiz_attempts_count}</div><div class="label">Simulados realizados</div></div>
+    <div class="stat-card"><div class="big">${p.quiz_avg_score}%</div><div class="label">Média geral no Quiz</div></div>
+    <div class="stat-card"><div class="big">${p.sql_solved_count} / ${p.sql_total}</div><div class="label">Desafios SQL Server</div></div>
+    <div class="stat-card"><div class="big">${p.api_solved_count} / ${p.api_total}</div><div class="label">Missões de API</div></div>
+  `;
+
+  const hist = document.getElementById("progress-history");
+  if (!p.recent_quizzes.length) {
+    hist.innerHTML = `<p class="muted">Nenhum simulado concluído ainda. Inicie um simulado na primeira aba!</p>`;
+  } else {
+    const rows = p.recent_quizzes
+      .map(
+        (r) => `
+        <tr>
+          <td>${esc(r.created_at)}</td>
+          <td>${esc(r.mode)}</td>
+          <td>${esc(r.category)}</td>
+          <td>${r.correct_answers} / ${r.total_questions}</td>
+          <td><strong>${r.score_pct}%</strong></td>
+          <td>${formatTime(r.duration_sec)}</td>
+        </tr>`
+      )
+      .join("");
+    hist.innerHTML = `
+      <table>
+        <thead><tr><th>Data</th><th>Modo</th><th>Tema</th><th>Acertos</th><th>Nota</th><th>Tempo</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>`;
+  }
+}
+
+document.getElementById("btn-progress-reset").addEventListener("click", async () => {
+  if (!confirm("Deseja zerar todo o seu histórico de progresso?")) return;
+  await apiFetch("/api/progress/reset", { method: "POST" });
+  loadProgress();
+  refreshQuickStats();
+});
+
+// Initial load
+initStudyGuides();
+refreshQuickStats();
