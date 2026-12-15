@@ -12,6 +12,11 @@ from typing import Any
 
 
 CATEGORIES: dict[str, dict[str, str]] = {
+    "sql_basics": {
+        "id": "sql_basics",
+        "label": "Nível 0: Aquecimento SQL (Fundamentos)",
+        "short": "Aquecimento SQL",
+    },
     "sql_queries": {
         "id": "sql_queries",
         "label": "SQL Server: Consultas & Otimização",
@@ -31,6 +36,158 @@ CATEGORIES: dict[str, dict[str, str]] = {
 
 
 QUESTIONS: list[dict[str, Any]] = [
+    # ==================== NÍVEL 0: AQUECIMENTO SQL / FUNDAMENTOS (8) ====================
+    {
+        "id": "q-base-01",
+        "category": "sql_basics",
+        "difficulty": "Aquecimento",
+        "topic": "Chave Primária vs Chave Estrangeira",
+        "question": "Na relação entre as tabelas `Clientes` e `Pedidos`, qual é o papel da coluna `Pedidos.ClienteId`?",
+        "options": [
+            "É uma Chave Estrangeira (Foreign Key) que aponta para a Chave Primária `Clientes.ClienteId`, ligando cada pedido ao seu cliente.",
+            "É um índice que apaga o cliente quando o pedido é cancelado.",
+            "Serve apenas como comentário visual e não pode ser usada em `JOIN`.",
+            "Garante que cada cliente só possa fazer 1 pedido na vida.",
+        ],
+        "correct": 0,
+        "explanation": (
+            "A Chave Primária (`PK`) identifica de forma única cada linha de sua tabela (`Clientes.ClienteId`). "
+            "A Chave Estrangeira (`FK`) em `Pedidos.ClienteId` referencia essa `PK`, permitindo relacionar 1 cliente a N pedidos e conectá-los com `JOIN`."
+        ),
+        "interview_tip": "Lembre também: no SQL Server, criar uma FK garante integridade referencial, mas NÃO cria índice automaticamente na coluna FK — muitas vezes precisamos criá-lo manualmente!",
+    },
+    {
+        "id": "q-base-02",
+        "category": "sql_basics",
+        "difficulty": "Aquecimento",
+        "topic": "Filtro básico: WHERE + AND/OR",
+        "question": "Qual consulta retorna apenas os clientes ativos (`Ativo = 1`) que moram em `SP` ou `RJ`?",
+        "options": [
+            "`SELECT * FROM Clientes WHERE Ativo = 1 AND Estado = 'SP' OR Estado = 'RJ'`",
+            "`SELECT * FROM Clientes WHERE Ativo = 1 AND (Estado = 'SP' OR Estado = 'RJ')`",
+            "`SELECT * FROM Clientes WHERE Ativo = 1 HAVING Estado IN ('SP', 'RJ')`",
+            "`SELECT * FROM Clientes ORDER BY Estado = 'SP'`",
+        ],
+        "correct": 1,
+        "explanation": (
+            "`AND` tem precedência maior que `OR`! Sem parênteses, a primeira opção traria clientes INATIVOS do `RJ`. "
+            "Usando parênteses — ou ainda melhor, `Estado IN ('SP', 'RJ')` — o filtro fica exato e limpo."
+        ),
+        "interview_tip": "Sempre use `IN (...)` ou parênteses explícitos ao combinar `AND` com `OR`.",
+    },
+    {
+        "id": "q-base-03",
+        "category": "sql_basics",
+        "difficulty": "Aquecimento",
+        "topic": "Comparação com NULL",
+        "question": "Você quer listar os clientes que NÃO preencheram e-mail (`Email` vazio/nulo). Qual filtro funciona em SQL?",
+        "options": [
+            "`WHERE Email = NULL`",
+            "`WHERE Email == NULL`",
+            "`WHERE Email IS NULL`",
+            "`WHERE Email = 'NULL'`",
+        ],
+        "correct": 2,
+        "explanation": (
+            "`NULL` significa valor desconhecido. Comparar `Email = NULL` nunca retorna verdadeiro em SQL padrão (`ANSI_NULLS ON`). "
+            "Para testar valores nulos, use sempre `IS NULL` ou `IS NOT NULL`."
+        ),
+        "interview_tip": "Essa é a regra nº 1 de `NULL` em SQL: nunca use `=` ou `<>` com `NULL`.",
+    },
+    {
+        "id": "q-base-04",
+        "category": "sql_basics",
+        "difficulty": "Aquecimento",
+        "topic": "Aritmética com NULL",
+        "question": "Um pedido tem `ValorTotal = 3200` e `Desconto = NULL`. O que a expressão `ValorTotal - Desconto` retorna?",
+        "options": [
+            "`3200`",
+            "`0`",
+            "`NULL`",
+            "Erro de divisão por zero",
+        ],
+        "correct": 2,
+        "explanation": (
+            "Qualquer operação aritmética envolvendo `NULL` resulta em `NULL` (`3200 - desconhecido = desconhecido`). "
+            "Por isso envolvemos colunas anuláveis com `ISNULL(Desconto, 0)` ou `COALESCE(Desconto, 0)` antes de somar ou subtrair!"
+        ),
+        "interview_tip": "Tratar colunas financeiras anuláveis com `ISNULL(col, 0)` evita bugs silenciosos em relatórios.",
+    },
+    {
+        "id": "q-base-05",
+        "category": "sql_basics",
+        "difficulty": "Aquecimento",
+        "topic": "GROUP BY",
+        "question": "Ao escrever `SELECT Estado, COUNT(*) FROM Clientes`, por que o SQL exige `GROUP BY Estado`?",
+        "options": [
+            "Porque `Estado` é texto e textos só funcionam com `GROUP BY`.",
+            "Porque toda coluna no `SELECT` fora de função de agregação (`COUNT`, `SUM`, `AVG`) precisa definir como as linhas serão agrupadas.",
+            "Porque `COUNT(*)` não funciona sem `ORDER BY`.",
+            "Na verdade não exige `GROUP BY` no SQL Server.",
+        ],
+        "correct": 1,
+        "explanation": (
+            "Quando você mistura uma coluna comum (`Estado`) com uma agregação (`COUNT(*)`), precisa dizer ao banco em quais grupos empilhar as linhas — ou seja, `GROUP BY Estado`."
+        ),
+        "interview_tip": "Se der erro 'is invalid in the select list because it is not contained in either an aggregate function or the GROUP BY clause', basta lembrar dessa regra!",
+    },
+    {
+        "id": "q-base-06",
+        "category": "sql_basics",
+        "difficulty": "Aquecimento",
+        "topic": "WHERE vs HAVING (Conceito Base)",
+        "question": "Você quer listar apenas os estados que possuem **2 ou mais clientes**. Onde vai a condição `COUNT(*) >= 2`?",
+        "options": [
+            "No `WHERE COUNT(*) >= 2`",
+            "No `HAVING COUNT(*) >= 2` (após o `GROUP BY Estado`)",
+            "No `ORDER BY COUNT(*) >= 2`",
+            "No `FROM`",
+        ],
+        "correct": 1,
+        "explanation": (
+            "`WHERE` filtra linhas individuais **antes** do agrupamento. Como `COUNT(*)` só existe **depois** que os grupos foram montados pelo `GROUP BY`, o filtro precisa ir no `HAVING`."
+        ),
+        "interview_tip": "Pense assim: `WHERE` = filtro de linhas; `HAVING` = filtro de grupos/totais.",
+    },
+    {
+        "id": "q-base-07",
+        "category": "sql_basics",
+        "difficulty": "Aquecimento",
+        "topic": "INNER JOIN vs LEFT JOIN",
+        "question": "Na nossa base, 7 clientes têm pedidos e 3 clientes nunca compraram. Quantos clientes aparecem em `Clientes LEFT JOIN Pedidos` vs `Clientes INNER JOIN Pedidos`?",
+        "options": [
+            "LEFT JOIN mostra todos os 10 clientes (os 3 sem pedido vêm com colunas de pedido = NULL); INNER JOIN mostra apenas os 7 clientes que têm pedido.",
+            "Ambos mostram exatamente 10 clientes.",
+            "INNER JOIN mostra os 3 clientes sem pedido e LEFT JOIN mostra os 7 com pedido.",
+            "LEFT JOIN só retorna pedidos cancelados.",
+        ],
+        "correct": 0,
+        "explanation": (
+            "`INNER JOIN` exige correspondência nos dois lados (descarta os 3 clientes sem pedido). "
+            "`LEFT JOIN` preserva **todos** os registros da tabela da esquerda (`Clientes`), preenchendo a direita (`Pedidos`) com `NULL` quando não houver par."
+        ),
+        "interview_tip": "Por isso usamos `LEFT JOIN` + `COUNT(p.PedidoId)` quando queremos mostrar `0` para clientes sem compras.",
+    },
+    {
+        "id": "q-base-08",
+        "category": "sql_basics",
+        "difficulty": "Aquecimento",
+        "topic": "Para que serve um Índice?",
+        "question": "De forma intuitiva, qual é o principal objetivo de criar um índice em uma coluna muito usada no `WHERE` (ex.: `Pedidos.DataPedido`)?",
+        "options": [
+            "Permitir que o banco encontre as linhas rapidamente sem ler a tabela inteira (como o índice remissivo de um livro).",
+            "Aumentar o número de linhas da tabela automaticamente.",
+            "Substituir o comando `SELECT` pelo comando `JOIN`.",
+            "Eliminar a necessidade de fazer backup do banco.",
+        ],
+        "correct": 0,
+        "explanation": (
+            "Um índice cria uma estrutura ordenada (B-Tree) que permite ir direto aos registros buscados (`Index Seek`) em vez de ler a tabela inteira (`Table Scan`). "
+            "No Módulo 2 você verá como tirar o máximo proveito dele usando SARGability e Covering Indexes!"
+        ),
+        "interview_tip": "Saber explicar índice com a analogia do livro e mencionar que ele ajuda leituras mas tem custo em escritas é um ótimo começo.",
+    },
+
     # ==================== SQL QUERIES & OPTIMIZATION (10) ====================
     {
         "id": "q-sql-01",
@@ -737,5 +894,8 @@ FLASHCARDS: list[dict[str, str]] = [
 
 def get_questions(category: str | None = None) -> list[dict[str, Any]]:
     if not category or category == "all":
+        # Default full interview exam = 30 interview questions (excludes warmup sql_basics)
+        return [q for q in QUESTIONS if q["category"] != "sql_basics"]
+    if category == "everything":
         return list(QUESTIONS)
     return [q for q in QUESTIONS if q["category"] == category]

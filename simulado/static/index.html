@@ -36,11 +36,12 @@
             <div id="study-guides-list" class="list-stack"></div>
           </div>
           <div class="card">
-            <h3>Atalhos Rápidos</h3>
+            <h3>Começar a Praticar</h3>
             <div class="list-stack">
-              <button class="btn secondary" data-jump="sql-lab">Praticar no Lab SQL Server →</button>
-              <button class="btn secondary" data-jump="api-lab">Praticar no Lab API & HTTP →</button>
-              <button class="btn primary" data-jump="quiz">Ir para o Simulado Quiz →</button>
+              <button class="btn primary" id="btn-jump-warmup-quiz">1. Quiz de Aquecimento SQL (Nível 0) →</button>
+              <button class="btn secondary" data-jump="sql-lab">2. Lab SQL Server (6 Aquec. + 12 Entrev.) →</button>
+              <button class="btn secondary" data-jump="api-lab">3. Lab API & HTTP (8 Missões) →</button>
+              <button class="btn ghost" data-jump="quiz">4. Simulado Completo de Entrevista →</button>
             </div>
           </div>
         </aside>
@@ -56,10 +57,12 @@
         <div class="toolbar-group">
           <label for="quiz-category">Tema</label>
           <select id="quiz-category">
-            <option value="all">Todos os temas (30 questões)</option>
-            <option value="sql_queries">SQL Server: Consultas & Otimização (10)</option>
-            <option value="sql_perf">SQL Server: Performance & Manutenção (10)</option>
-            <option value="api_integration">Integração via API & Troubleshooting (10)</option>
+            <option value="sql_basics">Nível 0: Aquecimento SQL — Fundamentos (8 questões)</option>
+            <option value="sql_queries">Nível 1: SQL Server — Consultas & Otimização (10 questões)</option>
+            <option value="sql_perf">Nível 2: SQL Server — Performance & Manutenção (10 questões)</option>
+            <option value="api_integration">Nível 3: Integração via API & Troubleshooting (10 questões)</option>
+            <option value="all">Simulado Entrevista Completo (30 questões)</option>
+            <option value="everything">Tudo: Aquecimento + Entrevista (38 questões)</option>
           </select>
         </div>
         <div class="toolbar-group">
@@ -93,7 +96,7 @@
         <aside class="lab-sidebar">
           <div class="card">
             <div class="card-header-row">
-              <h3>Desafios Práticos (12)</h3>
+              <h3>Desafios Práticos (18)</h3>
               <button id="btn-sql-free" class="btn small ghost" title="Modo Livre">Modo Livre</button>
             </div>
             <div id="sql-challenges-list" class="list-stack"></div>

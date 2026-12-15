@@ -71,8 +71,10 @@ class TestSqlEmulator(unittest.TestCase):
         self.assertFalse(any(f["topic"] == "SARGability" for f in good["findings"]))
         self.assertTrue(any("Seek" in p["sql_server_op"] for p in good["execution_plan"]))
 
-    def test_all_12_sql_challenges_pass_with_reference_solution(self) -> None:
-        self.assertEqual(len(SQL_CHALLENGES), 12)
+    def test_all_18_sql_challenges_pass_with_reference_solution(self) -> None:
+        self.assertEqual(len(SQL_CHALLENGES), 18)
+        warmup = [c for c in SQL_CHALLENGES if c.get("track") == "aquecimento"]
+        self.assertEqual(len(warmup), 6)
         for ch in SQL_CHALLENGES:
             with self.subTest(challenge=ch["id"]):
                 res = check_challenge(self.engine, ch["id"], ch["solution_sql"])

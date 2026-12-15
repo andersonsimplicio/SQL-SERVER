@@ -4,19 +4,20 @@ Aplicação web local, rápida e **sem dependências externas** (Python 3 + SQLi
 
 ## O que está incluído
 
-0. **Material de Estudo Pré-Entrevista (`estudo/` + aba na interface web)**:
-   - `estudo/01-sql-server-consultas.md`: Ordem lógica, JOINs, Anti-Joins, CTEs vs `#TempTable`, Window Functions, Agregações e `NULL`.
-   - `estudo/02-sql-server-performance.md`: Leitura de Planos de Execução, `CLUSTERED`/`NONCLUSTERED`/Covering Index, SARGability, Locks/Blocking/Deadlocks, RCSI vs `NOLOCK` e impacto OLTP.
-   - `estudo/03-integracao-api.md`: Verbos HTTP, Status Codes, OAuth 2.0/JWT/API Key, JSON/XML, Paginação Offset vs Cursor, `Idempotency-Key`, Timeouts/Retries/Backoff/Circuit Breaker/DLQ/Outbox.
-   - `estudo/04-roteiro-entrevista.md`: Plano de estudo estruturado, Top 10 perguntas clássicas e Red Flags para evitar.
-1. **Simulado Quiz (30 questões)** em *Modo Estudo* (feedback imediato + dica de entrevista) e *Modo Entrevista* (cronometrado + revisão final):
+0. **Material de Estudo Progressivo (`estudo/` + aba na interface web)**:
+   - `estudo/00-aquecimento-sql-do-zero.md`: Aquecimento SQL do Zero (tabelas, PK/FK, `SELECT`/`WHERE`/`ORDER BY`/`TOP`, `NULL`, `GROUP BY`/`HAVING`, `INNER JOIN` vs `LEFT JOIN` e mini-simulação prática).
+   - `estudo/01-sql-server-consultas.md`: Intermediário → Avançado em Consultas (ordem lógica, armadilhas de `LEFT JOIN`/`NULL`, Subqueries, CTEs vs `#TempTable`, Window Functions `ROW_NUMBER`/`OVER`).
+   - `estudo/02-sql-server-performance.md`: Performance, Índices, Planos de Execução e Locks explicados com analogias reais (Livro/Lista Telefônica/Planilha Compartilhada).
+   - `estudo/03-integracao-api.md`: Integração via API do básico ao troubleshooting (`GET/POST/PUT/PATCH/DELETE`, Status Codes, OAuth 2.0/JWT/API Key, JSON/XML, Paginação, `Idempotency-Key`, Retries/Backoff/DLQ/Outbox).
+   - `estudo/04-roteiro-entrevista.md`: Roteiro passo a passo em 5 etapas (do Aquecimento ao Simulado Cronometrado), Top 10 perguntas clássicas e Red Flags.
+1. **Simulado Quiz (38 questões: 8 de Aquecimento Nível 0 + 30 de Entrevista)** em *Modo Estudo* (feedback imediato + dica de entrevista) e *Modo Entrevista* (cronometrado + revisão final):
    - SQL Server: Consultas & Otimização (`JOIN`s, CTEs `WITH`, subqueries, `ROW_NUMBER`/`OVER`, agregações, `ISNULL`/`COALESCE`, armadilhas de `NULL`).
    - SQL Server: Performance & Manutenção (planos de execução, índices `CLUSTERED`/`NONCLUSTERED`, Covering Index `INCLUDE`, SARGability, locks/blocking/deadlocks, `NOLOCK` vs RCSI, impacto em OLTP).
    - Integração via API (verbos HTTP, códigos `2xx`/`400`/`401`/`403`/`404`/`409`/`422`/`429`/`5xx`, OAuth/JWT/API Key, JSON/XML, paginação Offset vs Cursor, `Idempotency-Key`, timeouts/retries/backoff/DLQ).
 2. **Laboratório SQL Server (Emulador Real sobre SQLite)**:
    - Banco relacional pré-populado (`Clientes`, `Produtos`, `Pedidos`, `ItensPedido`, `Pagamentos`, `LogsIntegracao`) com índices realistas e casos de `NULL`.
    - Camada de compatibilidade T-SQL: suporta `ISNULL`, `TOP N`, `YEAR`/`MONTH`/`DAY`, `LEN`, `LEFT`, `RIGHT`, `CHARINDEX`, `DATEDIFF`, `GETDATE`, `WITH (NOLOCK)` (com alerta didático!).
-   - **12 Desafios Práticos** com correção automática de resultado **e** verificação de Plano de Execução (`Index Seek` vs `Scan`) + Analisador de SARGability.
+   - **18 Desafios Práticos** (6 de **Aquecimento SQL** + 12 de **Entrevista / Avançado**) com correção automática de resultado **e** verificação de Plano de Execução (`Index Seek` vs `Scan`) + Analisador de SARGability.
 3. **Laboratório API & Troubleshooting (Mock API Real)**:
    - Endpoints reais em `/mock-api/v1/orders`, `/mock-api/v1/payments` e `/mock-api/v1/flaky/sync`.
    - **8 Missões Práticas** cobrindo `401` vs `403`, `400` vs `422`, `Idempotency-Key` + `409 Conflict`, `PATCH` vs `PUT`, paginação por cursor, XML + `X-API-Key`, falha transitória `503` + `Retry-After` e `DELETE` (`204`/`404`).

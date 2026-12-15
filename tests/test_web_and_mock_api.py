@@ -72,14 +72,15 @@ class TestWebAndMockApi(unittest.TestCase):
         self.assertEqual(st_h, 200)
         data = json.loads(body)
         self.assertEqual(data["status"], "ok")
-        self.assertEqual(data["questions"], 30)
-        self.assertEqual(data["sql_challenges"], 12)
+        self.assertEqual(data["questions"], 38)
+        self.assertEqual(data["sql_challenges"], 18)
         self.assertEqual(data["api_missions"], 8)
 
         st_sg, _, sg_body = self.request("GET", "/api/study-guides")
         self.assertEqual(st_sg, 200)
         guides = json.loads(sg_body)["guides"]
-        self.assertEqual(len(guides), 4)
+        self.assertEqual(len(guides), 5)
+        self.assertEqual(guides[0]["id"], "00-aquecimento-sql-do-zero")
         self.assertTrue(all(g["markdown"].strip() and g["title"].strip() for g in guides))
 
     def test_quiz_and_sql_endpoints_over_http(self) -> None:

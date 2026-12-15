@@ -1,133 +1,97 @@
-# 02. SQL Server — Performance, Planos de Execução, Índices e Locks
+# 02. SQL Server — Performance, Índices, Planos de Execução e Locks
 
-Este guia prepara você para perguntas de nível pleno/sênior sobre tuning, leitura de planos, SARGability, bloqueios e saúde de ambientes transacionais (OLTP).
-
----
-
-## 1. Leitura de Planos de Execução (Execution Plans)
-
-O plano de execução é o "mapa" que o otimizador baseado em custo (Cost-Based Optimizer) montou para executar sua query.
-
-### Como ler na prática
-1. **Fluxo de dados**: leia da **direita para a esquerda** e de cima para baixo (cada operador entrega linhas ao operador à esquerda).
-2. **Espessura das setas**: setas grossas indicam grande volume de linhas trafegando entre operadores.
-3. **Estimated vs Actual Plan**: sempre prefira o **Actual Execution Plan** junto com:
-   ```sql
-   SET STATISTICS IO, TIME ON;
-   ```
-   A métrica mais confiável para comparar otimizações é **`Logical Reads`** (quantidade de páginas de 8 KB lidas do Buffer Pool). Menos *logical reads* = menos CPU, menos I/O e menos contenção.
-
-### Principais operadores para reconhecer
-- **`Clustered Index Seek` / `Index Seek`** (Bom): navega direto pela árvore B-Tree até as chaves buscadas.
-- **`Table Scan` / `Clustered Index Scan` / `Index Scan`** (Atenção): lê a tabela ou o índice inteiro. Aceitável em tabelas minúsculas ou quando a query realmente precisa de grande parte dos dados; ruim em buscas seletivas em tabelas grandes.
-- **`Key Lookup (Clustered)`** (Alerta): fez Seek no índice nonclustered, mas precisou voltar linha a linha ao índice clustered para buscar colunas que estavam no `SELECT` e faltavam no índice.
-- **`Sort` / `Hash Match`** com **triângulo amarelo**: indica **Spill to TempDB** (a memória concedida não bastou e o SQL Server despejou dados temporários em disco!).
-- **Operadores de JOIN**:
-  - `Nested Loops`: ideal para poucas linhas na entrada externa + `Index Seek` na interna.
-  - `Merge Join`: muito rápido quando ambas as entradas já vêm ordenadas pela chave do join.
-  - `Hash Match`: comum em grandes volumes sem ordenação; consome memória (pode dar spill).
-- **Estimated Rows muito diferente de Actual Rows**: sinal clássico de **estatísticas desatualizadas** (`UPDATE STATISTICS`) ou **Parameter Sniffing** (o plano compilado para um parâmetro atípico ficou ruim para outros valores).
+Este módulo traduz conceitos que costumam parecer assustadores (índices B-Tree, SARGability, Planos de Execução, Locks e RCSI) usando **analogias simples** antes de ir para o vocabulário técnico de entrevista.
 
 ---
 
-## 2. Índices: `CLUSTERED` vs `NONCLUSTERED` e Covering Index
+## 1. Índices: A Analogia do Livro Técnico
 
-### Índice `CLUSTERED`
-- **No máximo 1 por tabela**, porque o nível folha do índice clustered **é a própria tabela** ordenada fisicamente pela chave.
-- Tabela sem índice clustered é chamada de **Heap** (inserções sem ordem; buscas sem índice fazem *Table Scan*; lookups usam RID).
-- **Boa chave clustered**: **N-U-S-E** (*Narrow* / estreita, *Unique* / única, *Static* / não muda, *Ever-increasing* / crescente como `INT`/`BIGINT IDENTITY`) para evitar *page splits* e fragmentação (por isso `GUID` aleatório `NEWID()` como clustered costuma fragmentar muito — se precisar de GUID, use `NEWSEQUENTIALID()`).
+Imagine uma tabela `Pedidos` com **5 milhões de linhas** como se fosse um livro gigante de 5.000 páginas:
 
-### Índice `NONCLUSTERED`
-- Estrutura B-Tree separada da tabela. Pode haver vários por tabela.
-- Contém as **colunas-chave** ordenadas + o **ponteiro** para a linha (que é a chave do índice clustered, ou RID se for heap).
+| Conceito SQL Server | Analogia do Livro | O que acontece na prática |
+| :--- | :--- | :--- |
+| **Heap** (tabela sem índice clustered) | Folhas soltas jogadas fora de ordem | Para achar um pedido, o SQL precisa folhear todas as páginas (**Table Scan**). |
+| **Índice `CLUSTERED`** (máx. 1 por tabela) | O próprio livro ordenado fisicamente por nº do Pedido (`PedidoId`) | Como só existe 1 ordem física possível, só pode haver **1 Clustered** por tabela. Ideal: chave estreita, única, estática e crescente (`INT`/`BIGINT IDENTITY`). |
+| **Índice `NONCLUSTERED`** (vários por tabela) | **Índice remissivo** no final do livro (ex.: ordenado por `DataPedido` apontando para o `PedidoId`) | Estrutura B-Tree separada. Acelera buscas por outras colunas sem reordenar a tabela inteira. |
+| **`Key Lookup`** | Você acha a data no índice remissivo, pega o `PedidoId` e tem que **voltar às páginas do livro** para ler `ValorTotal` | Em 10 linhas é rápido; em 50.000 linhas vira um gargalo enorme de leitura! |
+| **Covering Index (`INCLUDE`)** | Além da data e do `PedidoId`, o índice remissivo já anota o `ValorTotal` ali mesmo! | O SQL responde a consulta lendo **só o índice**, sem precisar voltar na tabela (**elimina o `Key Lookup`**!). |
 
-### Covering Index (`INCLUDE`) — Como matar `Key Lookup`
-Suponha a query:
-```sql
-SELECT PedidoId, DataPedido, ValorTotal
-FROM Pedidos
-WHERE DataPedido >= '2026-01-01'
-  AND DataPedido <  '2027-01-01'
-  AND Status = 'PAGO';
-```
-Se criarmos:
+### Exemplo prático de Covering Index e Regra E-I-I
 ```sql
 CREATE NONCLUSTERED INDEX IX_Pedidos_Status_Data
-ON Pedidos (Status, DataPedido)
-INCLUDE (ValorTotal);
+ON Pedidos (Status, DataPedido)   -- Colunas-chave: 1º Igualdade (=), 2º Intervalo (>=, <)
+INCLUDE (ValorTotal);             -- Colunas apenas do SELECT (ficam só no nível folha)
 ```
-- **`(Status, DataPedido)`** são **colunas-chave**: usadas para buscar/ordenar na B-Tree.
-- **`INCLUDE (ValorTotal)`** fica apenas no **nível folha** do índice (não infla os nós intermediários) e permite atender o `SELECT` inteiro sem fazer `Key Lookup`! (`PedidoId` já vem de graça se for a chave clustered).
-
-### Regra de Ouro para ordem das colunas em índice composto (E-I-I)
-1. **Equality (`=`)** primeiro → `Status`
-2. **Inequality (`>=`, `<`, `BETWEEN`)** depois → `DataPedido`
-3. **`INCLUDE`** para colunas apenas do `SELECT` → `ValorTotal`
-
-> **Trade-off que todo entrevistador espera ouvir:** índices aceleram `SELECT`, mas tornam `INSERT`/`UPDATE`/`DELETE` mais lentos (cada índice precisa ser mantido) e consomem espaço em disco e no Buffer Pool. Nunca saia criando índices duplicados sem analisar uso (`sys.dm_db_index_usage_stats`).
+> **Trade-off de entrevista:** índices aceleram leituras (`SELECT`), mas têm custo em escritas (`INSERT`/`UPDATE`/`DELETE`) e ocupam memória (Buffer Pool) e disco. Não crie índices à toa!
 
 ---
 
-## 3. SARGability (*Search ARGument ABLE*)
+## 2. SARGability: A Analogia da Lista Telefônica
 
-Uma cláusula `WHERE` é **SARGable** quando permite ao SQL Server usar a ordenação de um índice (`Index Seek`). A regra é simples: **deixe a coluna indexada isolada de um lado da comparação!**
+**SARGable** (*Search ARGument ABLE*) significa escrever o `WHERE` de um jeito que permita ao SQL Server usar o índice (**Index Seek**), em vez de ler tudo linha por linha (**Index/Table Scan**).
 
-| Anti-pattern (Não-SARGable → Scan) | Correção SARGable (→ Index Seek) |
+**Analogia:** em uma lista telefônica ordenada por sobrenome:
+- Procurar quem começa com `'Silva'` (`LIKE 'Silva%'`) → você abre direto na letra **S** (**Index Seek**).
+- Procurar quem termina com `'Silva'` (`LIKE '%Silva'`) → a ordem alfabética não ajuda; você precisa ler a lista inteira da página 1 até a última (**Scan**).
+
+A mesma coisa acontece quando você aplica uma **função sobre uma coluna indexada no `WHERE`**: o SQL Server não consegue usar a ordenação do índice porque o resultado da função não está indexado!
+
+| ❌ Não-SARGable (força Scan) | ✅ SARGable (permite Index Seek) |
 | :--- | :--- |
 | `WHERE YEAR(DataPedido) = 2026` | `WHERE DataPedido >= '2026-01-01' AND DataPedido < '2027-01-01'` |
 | `WHERE DATEDIFF(DAY, DataPedido, GETDATE()) <= 30` | `WHERE DataPedido >= DATEADD(DAY, -30, GETDATE())` |
-| `WHERE ISNULL(Status, '') = 'PAGO'` | `WHERE Status = 'PAGO'` (ou `Status = 'PAGO' OR Status IS NULL` se necessário) |
-| `WHERE UPPER(Email) = 'A@B.COM'` | Usar collation Case-Insensitive (`CI`) ou coluna computada persistida indexada |
+| `WHERE ISNULL(Status, '') = 'PAGO'` | `WHERE Status = 'PAGO'` |
 | `WHERE Nome LIKE '%Silva'` | `WHERE Nome LIKE 'Silva%'` (ou Full-Text Search) |
-| `WHERE Valor * 1.10 > 1000` | `WHERE Valor > 1000 / 1.10` |
-| Coluna `VARCHAR(11)` filtrada por parâmetro `NVARCHAR(11)` | Alinhar o tipo do parâmetro no ORM/código para `VARCHAR` (evita `CONVERT_IMPLICIT`) |
+| `WHERE Valor * 1.1 > 1000` | `WHERE Valor > 1000 / 1.1` |
+| Coluna `VARCHAR(11)` filtrada com parâmetro `NVARCHAR(11)` | Alinhar o tipo do parâmetro no código/ORM para `VARCHAR` (evita `CONVERT_IMPLICIT`) |
 
-> **Por que usar `>= '2026-01-01' AND < '2027-01-01'` em vez de `BETWEEN`?**
-> Porque `BETWEEN '2026-01-01' AND '2026-12-31 23:59:59'` pode perder registros em `23:59:59.997` (ou arredondar para o dia seguinte em `DATETIME`). O intervalo semi-aberto (`>=` e `<`) funciona com precisão perfeita em `DATE`, `DATETIME` e `DATETIME2`!
+> **Experimente agora no Lab SQL Server!** Abra o **Desafio 8 (SARGability)**, rode primeiro com `YEAR(DataPedido) = 2026` e olhe o painel **Plano de Execução**; depois troque para o intervalo `>= '2026-01-01' AND < '2027-01-01'` e veja ele mudar para **`Covering Index Seek`**!
+
+---
+
+## 3. Como Ler um Plano de Execução sem Medo
+
+O Plano de Execução mostra o caminho exato que o SQL Server escolheu para buscar os dados.
+
+### 4 coisas para olhar primeiro
+1. **Leia da direita para a esquerda**: os dados fluem das pontas direitas até o `SELECT` na esquerda; setas grossas = muitas linhas.
+2. **Ative `SET STATISTICS IO, TIME ON`**: olhe **`Logical Reads`** (páginas de 8 KB lidas da memória). Reduzir *Logical Reads* é a forma mais objetiva de provar que uma otimização funcionou.
+3. **Procure os vilões clássicos**:
+   - `Table Scan` / `Clustered Index Scan` em tabela grande com filtro seletivo;
+   - `Key Lookup` em alto volume (resolva com `INCLUDE`);
+   - **Triângulo amarelo**: `Spill to TempDB` (faltou RAM para `Sort`/`Hash` e despejou em disco) ou `CONVERT_IMPLICIT`;
+   - Grande diferença entre **Estimated Rows** e **Actual Rows** → estatísticas vencidas (`UPDATE STATISTICS`) ou **Parameter Sniffing**.
+4. **Operadores de JOIN**:
+   - `Nested Loops`: ótimo para poucas linhas + `Index Seek`;
+   - `Merge Join`: muito rápido quando os dois lados já vêm ordenados;
+   - `Hash Match`: bom para grandes volumes sem ordenação, mas consome memória.
 
 ---
 
 ## 4. Locks, Blocking, Deadlocks e Impacto em OLTP
 
-### Principais tipos de Lock
-- **`S` (Shared)**: leitura. Vários leitores compartilham `S`, mas `S` é incompatível com `X`.
-- **`X` (Exclusive)**: escrita (`INSERT`/`UPDATE`/`DELETE`). Bloqueia outros `S` e `X` até o `COMMIT`/`ROLLBACK`.
-- **`U` (Update)**: usado durante a busca de linhas a atualizar antes de converter para `X` — evita deadlocks de conversão `S → X`.
-- **`IS` / `IX` (Intent Locks)**: sinalizam na página/tabela que há locks em níveis inferiores (linha/página).
-
-### Lock Escalation
-Quando um comando adquire ~5.000 locks em uma mesma tabela, o SQL Server pode escalar para um **lock na tabela inteira**, travando outros usuários!
-- **Prevenção**: em `UPDATE`/`DELETE` massivos em OLTP, faça **batching** (ex.: `DELETE TOP (2000) ...` em loop com transações curtas).
+### Analogia da Planilha Compartilhada
+Em um banco **OLTP** (transacional, com centenas de vendas acontecendo ao mesmo tempo), o SQL Server usa **locks (cadeados)** para ninguém corromper os dados do outro:
+- **Lock `S` (Shared / Leitura)**: várias pessoas podem ler a linha ao mesmo tempo, mas ninguém pode editar enquanto leem.
+- **Lock `X` (Exclusive / Escrita)**: quem está fazendo `INSERT`/`UPDATE`/`DELETE` tranca a linha exclusivamente até dar `COMMIT` ou `ROLLBACK`.
+- **Lock `U` (Update)**: trava temporária usada ao procurar linhas para atualizar (evita deadlocks de conversão `S → X`).
+- **Lock Escalation**: se um `UPDATE` travar mais de ~5.000 linhas de uma vez, o SQL Server pode trancar a **tabela inteira**! Solução: atualizar/deletar em lotes menores (*batching*, ex.: `TOP (2000)`).
 
 ### Blocking vs Deadlock
-- **Blocking (Bloqueio)**: Sessão B espera Sessão A terminar sua transação. É normal por milissegundos, mas grave se durar segundos/minutos. Diagnóstico: `sys.dm_exec_requests`, `sys.dm_os_waiting_tasks` ou `sp_WhoIsActive`.
-- **Deadlock (Erro `1205`)**: dependência cíclica (Sessão A trava tabela 1 e quer tabela 2; Sessão B trava tabela 2 e quer tabela 1). O SQL Server detecta o ciclo e encerra uma vítima com rollback.
-- **Como prevenir Deadlocks**:
-  1. Acessar tabelas/registros sempre na **mesma ordem** nas transações.
-  2. Manter **transações curtas** (**nunca fazer chamada HTTP/API externa dentro de uma transação aberta!**).
-  3. Ter bons índices (um scan trava muito mais linhas/páginas do que um seek).
-  4. Avaliar **RCSI** e implementar retry na aplicação para erro `1205`.
+- **Blocking (Fila de espera)**: Sessão B espera Sessão A terminar a transação. Normal por milissegundos; vira incidente se durar segundos/minutos.
+- **Deadlock (Impasse circular — Erro `1205`)**: Sessão A travou `Pedidos` e quer `Pagamentos`; Sessão B travou `Pagamentos` e quer `Pedidos`. Ninguém anda! O SQL Server mata uma vítima e faz rollback.
+- **Como prevenir Deadlocks e Blocking**:
+  1. **Transações curtas** (regra de ouro: **nunca chame uma API HTTP externa dentro de uma transação SQL aberta!**).
+  2. Acessar tabelas sempre na **mesma ordem**.
+  3. Criar bons índices (um `Index Seek` trava poucas linhas; um `Scan` trava muito mais!).
 
-### `WITH (NOLOCK)` vs **RCSI** (`READ_COMMITTED_SNAPSHOT`)
-- `WITH (NOLOCK)` (`READ UNCOMMITTED`) lê sem lock `S`, mas pode ler **dados sujos (Dirty Reads)** que depois sofrem rollback, além de **duplicar ou pular linhas** durante *page splits*. Jamais use em cálculos financeiros!
-- **RCSI** (padrão no Azure SQL Database): usa versionamento de linhas no `TempDB`. **Leitores não bloqueiam escritores e escritores não bloqueiam leitores**, mantendo consistência de dados commitados!
+### Por que `WITH (NOLOCK)` é perigoso e o que usar no lugar?
+- `WITH (NOLOCK)` (`READ UNCOMMITTED`) lê sem esperar locks `X`, mas pode ler **dados não confirmados (Dirty Reads)** que depois sofrem rollback, além de **duplicar ou pular linhas** durante reorganizações de página.
+- **Solução profissional**: **RCSI** (`READ_COMMITTED_SNAPSHOT ON`). O SQL Server mantém versões antigas das linhas no `TempDB` — assim **leitores não bloqueiam escritores e vice-versa**, mantendo os dados consistentes!
 
-### Impacto de Consultas Pesadas em Ambiente OLTP
-Rodar um relatório analítico pesado (varrendo milhões de linhas) em produção OLTP afeta **todos** os usuários porque:
-1. **Buffer Pool Churn**: expulsa páginas "quentes" do OLTP da RAM (derruba *Page Life Expectancy*), forçando leitura em disco.
-2. **Contenção no TempDB**: grandes `Sort`/`Hash` dão spill para TempDB.
-3. **Picos de CPU, I/O e Blocking**: elevam latência e causam timeouts na aplicação.
-
-**Soluções arquiteturais para citar na entrevista:**
-- Otimizar a query (SARGability + Covering Index) e impor paginação/filtro de período;
-- Direcionar relatórios pesados para uma **Read-Only Replica** (Always On Availability Groups) ou Data Warehouse;
-- Usar *Resource Governor* ou tabelas agregadas / cache para dashboards.
-
----
-
-## Roteiro de Troubleshooting ("Uma query ficou lenta em produção, o que você faz?")
-1. **Medir antes de chutar**: coletar Actual Execution Plan + `SET STATISTICS IO, TIME ON` (olhar `Logical Reads` e `CPU time`).
-2. **Checar bloqueios/esperas**: a query está lenta por custo próprio ou está bloqueada (`LCK_M_*`, `sp_WhoIsActive`)?
-3. **Analisar o plano**: procurar `Scan` inesperado, `Key Lookup`, `CONVERT_IMPLICIT`, `Spill to TempDB` e divergência `Estimated vs Actual Rows`.
-4. **Corrigir**: tornar o `WHERE` SARGable, ajustar/criar Covering Index, atualizar estatísticas ou tratar parameter sniffing.
-5. **Validar impacto**: comparar `Logical Reads` antes/depois e checar se o novo índice não penaliza escritas em excesso.
+### Por que um relatório pesado derruba o OLTP?
+Um relatório varrendo milhões de linhas compete pelos mesmos recursos das vendas em tempo real:
+1. **Expulsa páginas quentes da RAM** (*Buffer Pool churn*, derrubando *Page Life Expectancy*);
+2. **Enche o `TempDB`** com spills de `Sort`/`Hash`;
+3. **Aumenta CPU, I/O e Blocking**.
+**Mitigação**: otimizar query/índices, limitar janela de datas/paginar ou jogar relatórios analíticos para uma **Read-Only Replica** (Always On AG) / Data Warehouse.

@@ -12,7 +12,7 @@ from simulado.db_progress import ProgressStore
 
 class TestQuizAndProgress(unittest.TestCase):
     def test_question_bank_integrity(self) -> None:
-        self.assertEqual(len(QUESTIONS), 30)
+        self.assertEqual(len(QUESTIONS), 38)
         seen_ids = set()
         for q in QUESTIONS:
             self.assertNotIn(q["id"], seen_ids)
@@ -24,9 +24,12 @@ class TestQuizAndProgress(unittest.TestCase):
             self.assertTrue(q["explanation"].strip())
             self.assertTrue(q["interview_tip"].strip())
 
+        self.assertEqual(len(get_questions("sql_basics")), 8)
         self.assertEqual(len(get_questions("sql_queries")), 10)
         self.assertEqual(len(get_questions("sql_perf")), 10)
         self.assertEqual(len(get_questions("api_integration")), 10)
+        self.assertEqual(len(get_questions("all")), 30)
+        self.assertEqual(len(get_questions("everything")), 38)
         self.assertGreaterEqual(len(FLASHCARDS), 8)
 
     def test_progress_store_persistence(self) -> None:

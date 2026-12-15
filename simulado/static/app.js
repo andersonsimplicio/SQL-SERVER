@@ -176,6 +176,16 @@ document.querySelectorAll("[data-jump]").forEach((btn) => {
   btn.addEventListener("click", () => switchTab(btn.dataset.jump));
 });
 
+const warmupQuizBtn = document.getElementById("btn-jump-warmup-quiz");
+if (warmupQuizBtn) {
+  warmupQuizBtn.addEventListener("click", () => {
+    document.getElementById("quiz-category").value = "sql_basics";
+    document.getElementById("quiz-mode").value = "study";
+    switchTab("quiz");
+    startQuiz();
+  });
+}
+
 // ==================== 0. STUDY GUIDES ====================
 async function initStudyGuides() {
   const data = await apiFetch("/api/study-guides");
@@ -411,16 +421,24 @@ async function loadSqlChallenges() {
 
 function renderSqlChallengesList() {
   const el = document.getElementById("sql-challenges-list");
-  el.innerHTML = state.sqlChallenges
-    .map((c) => {
-      const active = state.activeSqlChallenge && state.activeSqlChallenge.id === c.id;
-      return `
-        <button class="list-item ${active ? "active" : ""}" data-cid="${c.id}">
-          <span>${esc(c.title)}</span>
-          ${c.solved ? '<span class="check-dot" title="Resolvido">✓</span>' : ""}
-        </button>`;
-    })
-    .join("");
+  const warmup = state.sqlChallenges.filter((c) => c.track === "aquecimento");
+  const interview = state.sqlChallenges.filter((c) => c.track !== "aquecimento");
+
+  const renderItem = (c) => {
+    const active = state.activeSqlChallenge && state.activeSqlChallenge.id === c.id;
+    return `
+      <button class="list-item ${active ? "active" : ""}" data-cid="${c.id}">
+        <span>${esc(c.title)}</span>
+        ${c.solved ? '<span class="check-dot" title="Resolvido">✓</span>' : ""}
+      </button>`;
+  };
+
+  el.innerHTML = `
+    <div class="track-heading">Trilha 1: Aquecimento SQL (${warmup.length})</div>
+    ${warmup.map(renderItem).join("")}
+    <div class="track-heading advanced">Trilha 2: Entrevista / Avançado (${interview.length})</div>
+    ${interview.map(renderItem).join("")}
+  `;
   el.querySelectorAll(".list-item").forEach((btn) => {
     btn.addEventListener("click", () => {
       const ch = state.sqlChallenges.find((x) => x.id === btn.dataset.cid);

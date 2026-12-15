@@ -1,4 +1,4 @@
-"""12 practical SQL Server lab challenges with automated result & execution-plan grading."""
+"""18 practical SQL Server lab challenges (6 Aquecimento + 12 Entrevista) with automated grading."""
 
 from __future__ import annotations
 
@@ -9,8 +9,193 @@ from simulado.db_lab import SqlLabEngine
 
 
 SQL_CHALLENGES: list[dict[str, Any]] = [
+    # ==================== TRILHA 1: AQUECIMENTO / FUNDAMENTOS (6) ====================
+    {
+        "id": "sql-00a",
+        "track": "aquecimento",
+        "title": "Aquecimento 1: Primeiro SELECT, WHERE e ORDER BY",
+        "category": "Aquecimento: SELECT & WHERE",
+        "difficulty": "Aquecimento",
+        "description": (
+            "Vamos aquecer! Liste `ClienteId`, `Nome` e `Estado` de todos os clientes que moram em **`'SP'`** "
+            "e estão **ativos** (`Ativo = 1`), ordenados por `Nome` em ordem alfabética crescente (`ASC`)."
+        ),
+        "hint": "Use `WHERE Estado = 'SP' AND Ativo = 1` e finalize com `ORDER BY Nome ASC`.",
+        "starter_sql": (
+            "SELECT ClienteId, Nome, Estado\n"
+            "FROM Clientes\n"
+            "WHERE -- filtre Estado = 'SP' e Ativo = 1\n"
+            "ORDER BY Nome ASC;"
+        ),
+        "solution_sql": (
+            "SELECT ClienteId, Nome, Estado\n"
+            "FROM Clientes\n"
+            "WHERE Estado = 'SP' AND Ativo = 1\n"
+            "ORDER BY Nome ASC"
+        ),
+        "order_sensitive": True,
+        "constraints": {},
+        "explanation": "Excelente primeiro passo! Você revisou os 4 pilares de qualquer consulta SQL: `SELECT`, `FROM`, `WHERE` com `AND` e `ORDER BY`.",
+    },
+    {
+        "id": "sql-00b",
+        "track": "aquecimento",
+        "title": "Aquecimento 2: Filtrando NULL (IS NULL) e TOP 3",
+        "category": "Aquecimento: NULL & TOP",
+        "difficulty": "Aquecimento",
+        "description": (
+            "Liste os **3 pedidos mais caros** (`TOP 3`) que **não tiveram desconto** (`Desconto IS NULL`). "
+            "Retorne `PedidoId`, `DataPedido` e `ValorTotal`, ordenados por `ValorTotal DESC, PedidoId ASC`."
+        ),
+        "hint": "Lembre: nunca use `Desconto = NULL`! Escreva `WHERE Desconto IS NULL` e use `SELECT TOP 3 ...`.",
+        "starter_sql": (
+            "SELECT TOP 3\n"
+            "       PedidoId, DataPedido, ValorTotal\n"
+            "FROM Pedidos\n"
+            "WHERE -- filtre onde Desconto é nulo usando IS NULL\n"
+            "ORDER BY ValorTotal DESC, PedidoId ASC;"
+        ),
+        "solution_sql": (
+            "SELECT TOP 3\n"
+            "       PedidoId, DataPedido, ValorTotal\n"
+            "FROM Pedidos\n"
+            "WHERE Desconto IS NULL\n"
+            "ORDER BY ValorTotal DESC, PedidoId ASC"
+        ),
+        "order_sensitive": True,
+        "constraints": {"require_regex": r"\bIS\s+NULL\b", "require_msg": "Use `Desconto IS NULL` para encontrar valores nulos."},
+        "explanation": "Muito bem! Em SQL, `NULL` sempre se testa com `IS NULL` ou `IS NOT NULL` — e `TOP N` sempre pede `ORDER BY` determinístico.",
+    },
+    {
+        "id": "sql-00c",
+        "track": "aquecimento",
+        "title": "Aquecimento 3: Primeiras Contas com GROUP BY",
+        "category": "Aquecimento: GROUP BY",
+        "difficulty": "Aquecimento",
+        "description": (
+            "Separe a tabela `Pedidos` em grupos por `Status` (`PAGO`, `PENDENTE`, `CANCELADO`) e calcule: "
+            "`Status`, `QtdPedidos` (`COUNT(*)`) e `SomaValor` (`SUM(ValorTotal)`). "
+            "Ordene por `SomaValor DESC`."
+        ),
+        "hint": "Adicione `GROUP BY Status` depois do `FROM Pedidos` e ordene por `SomaValor DESC`.",
+        "starter_sql": (
+            "SELECT Status,\n"
+            "       COUNT(*) AS QtdPedidos,\n"
+            "       SUM(ValorTotal) AS SomaValor\n"
+            "FROM Pedidos\n"
+            "-- agrupe por Status e ordene por SomaValor DESC\n"
+        ),
+        "solution_sql": (
+            "SELECT Status,\n"
+            "       COUNT(*) AS QtdPedidos,\n"
+            "       SUM(ValorTotal) AS SomaValor\n"
+            "FROM Pedidos\n"
+            "GROUP BY Status\n"
+            "ORDER BY SomaValor DESC"
+        ),
+        "order_sensitive": True,
+        "constraints": {"require_regex": r"\bGROUP\s+BY\b", "require_msg": "Use `GROUP BY Status`."},
+        "explanation": "Perfeito! `GROUP BY` empilha as linhas por `Status` e aplica `COUNT(*)` e `SUM()` dentro de cada pilha.",
+    },
+    {
+        "id": "sql-00d",
+        "track": "aquecimento",
+        "title": "Aquecimento 4: Filtrando Grupos com HAVING",
+        "category": "Aquecimento: HAVING",
+        "difficulty": "Aquecimento",
+        "description": (
+            "Agrupe a tabela `Clientes` por `Estado` e mostre `Estado` e `QtdClientes` (`COUNT(*)`) "
+            "apenas para os estados que têm **2 ou mais clientes** (`>= 2`). Ordene por `QtdClientes DESC, Estado ASC`."
+        ),
+        "hint": "Como o filtro é sobre `COUNT(*)`, ele precisa ir no `HAVING COUNT(*) >= 2` (nunca no `WHERE`!).",
+        "starter_sql": (
+            "SELECT Estado,\n"
+            "       COUNT(*) AS QtdClientes\n"
+            "FROM Clientes\n"
+            "GROUP BY Estado\n"
+            "-- filtre os grupos com 2 ou mais clientes usando HAVING\n"
+            "ORDER BY QtdClientes DESC, Estado ASC;"
+        ),
+        "solution_sql": (
+            "SELECT Estado,\n"
+            "       COUNT(*) AS QtdClientes\n"
+            "FROM Clientes\n"
+            "GROUP BY Estado\n"
+            "HAVING COUNT(*) >= 2\n"
+            "ORDER BY QtdClientes DESC, Estado ASC"
+        ),
+        "order_sensitive": True,
+        "constraints": {"require_regex": r"\bHAVING\b", "require_msg": "Use `HAVING COUNT(*) >= 2` para filtrar após o `GROUP BY`."},
+        "explanation": "Você acabou de fixar a diferença entre `WHERE` (filtra linhas antes) e `HAVING` (filtra grupos depois)!",
+    },
+    {
+        "id": "sql-00e",
+        "track": "aquecimento",
+        "title": "Aquecimento 5: Primeiro INNER JOIN (Pedidos + Clientes)",
+        "category": "Aquecimento: INNER JOIN",
+        "difficulty": "Aquecimento",
+        "description": (
+            "Junte `Pedidos p` com `Clientes c` usando `INNER JOIN` (ligando `c.ClienteId = p.ClienteId`) para listar "
+            "`p.PedidoId`, `c.Nome`, `p.DataPedido` e `p.ValorTotal` dos pedidos com `p.Status = 'PENDENTE'`. "
+            "Ordene por `p.PedidoId ASC`."
+        ),
+        "hint": "Escreva `INNER JOIN Clientes c ON c.ClienteId = p.ClienteId` e `WHERE p.Status = 'PENDENTE'`.",
+        "starter_sql": (
+            "SELECT p.PedidoId, c.Nome, p.DataPedido, p.ValorTotal\n"
+            "FROM Pedidos p\n"
+            "-- faça INNER JOIN com Clientes c\n"
+            "WHERE p.Status = 'PENDENTE'\n"
+            "ORDER BY p.PedidoId ASC;"
+        ),
+        "solution_sql": (
+            "SELECT p.PedidoId, c.Nome, p.DataPedido, p.ValorTotal\n"
+            "FROM Pedidos p\n"
+            "INNER JOIN Clientes c ON c.ClienteId = p.ClienteId\n"
+            "WHERE p.Status = 'PENDENTE'\n"
+            "ORDER BY p.PedidoId ASC"
+        ),
+        "order_sensitive": True,
+        "constraints": {"require_regex": r"\bJOIN\b", "require_msg": "Use `INNER JOIN` para combinar `Pedidos` e `Clientes`."},
+        "explanation": "Show! Com `INNER JOIN`, você conectou a chave estrangeira `Pedidos.ClienteId` à chave primária `Clientes.ClienteId`.",
+    },
+    {
+        "id": "sql-00f",
+        "track": "aquecimento",
+        "title": "Aquecimento 6: Primeiro LEFT JOIN (Incluindo Quem Tem 0 Pedidos)",
+        "category": "Aquecimento: LEFT JOIN",
+        "difficulty": "Aquecimento",
+        "description": (
+            "Agora veja a mágica do `LEFT JOIN`: liste **todos os 10 clientes** (`c.ClienteId`, `c.Nome`) "
+            "junto com a quantidade total de pedidos de cada um (`QtdPedidos`), mostrando **`0`** para quem nunca comprou! "
+            "Ordene por `c.ClienteId ASC`."
+        ),
+        "hint": "Use `LEFT JOIN Pedidos p ON p.ClienteId = c.ClienteId` e conte com `COUNT(p.PedidoId)` (não `COUNT(*)`, pois `COUNT(p.PedidoId)` ignora NULL e gera 0!).",
+        "starter_sql": (
+            "SELECT c.ClienteId,\n"
+            "       c.Nome,\n"
+            "       COUNT(p.PedidoId) AS QtdPedidos\n"
+            "FROM Clientes c\n"
+            "-- complete com LEFT JOIN Pedidos p e GROUP BY\n"
+            "ORDER BY c.ClienteId ASC;"
+        ),
+        "solution_sql": (
+            "SELECT c.ClienteId,\n"
+            "       c.Nome,\n"
+            "       COUNT(p.PedidoId) AS QtdPedidos\n"
+            "FROM Clientes c\n"
+            "LEFT JOIN Pedidos p ON p.ClienteId = c.ClienteId\n"
+            "GROUP BY c.ClienteId, c.Nome\n"
+            "ORDER BY c.ClienteId ASC"
+        ),
+        "order_sensitive": True,
+        "constraints": {"require_regex": r"\bLEFT\s+(?:OUTER\s+)?JOIN\b", "require_msg": "Use `LEFT JOIN` para manter todos os 10 clientes."},
+        "explanation": "Parabéns! Você completou toda a Trilha de Aquecimento — repare nos clientes 6, 8 e 10 com `0` pedidos. Agora você está pronto para a Trilha de Entrevista!",
+    },
+
+    # ==================== TRILHA 2: ENTREVISTA / AVANÇADO (12) ====================
     {
         "id": "sql-01",
+        "track": "entrevista",
         "title": "1. Anti-Join: Clientes sem Nenhum Pedido",
         "category": "JOINs & NULL",
         "difficulty": "Fácil",
