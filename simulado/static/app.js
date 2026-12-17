@@ -911,6 +911,73 @@ document.getElementById("btn-progress-reset").addEventListener("click", async ()
   refreshQuickStats();
 });
 
+// -------------------- Collapsible Sidebars --------------------
+const SIDEBAR_STORAGE_KEY = "simulado_sidebars_collapsed_v1";
+
+function loadSidebarPrefs() {
+  try {
+    const raw = localStorage.getItem(SIDEBAR_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveSidebarPrefs(prefs) {
+  try {
+    localStorage.setItem(SIDEBAR_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage errors (e.g., private browsing quota)
+  }
+}
+
+function applySidebarState(layout, collapsed) {
+  layout.classList.toggle("sidebar-collapsed", collapsed);
+  const btn = layout.querySelector(".sidebar-toggle-btn");
+  if (!btn) return;
+  btn.setAttribute("aria-expanded", String(!collapsed));
+  btn.title = collapsed
+    ? "Expandir painel lateral (Ctrl+B)"
+    : "Recolher painel lateral (Ctrl+B)";
+  const textEl = btn.querySelector(".sidebar-toggle-text");
+  if (textEl) {
+    textEl.textContent = collapsed ? "Expandir" : "Recolher";
+  }
+}
+
+function toggleSidebar(sidebarId) {
+  const layout = document.querySelector(`.lab-layout[data-sidebar-id="${sidebarId}"]`);
+  if (!layout) return;
+  const nextCollapsed = !layout.classList.contains("sidebar-collapsed");
+  applySidebarState(layout, nextCollapsed);
+  const prefs = loadSidebarPrefs();
+  prefs[sidebarId] = nextCollapsed;
+  saveSidebarPrefs(prefs);
+}
+
+function initCollapsibleSidebars() {
+  const prefs = loadSidebarPrefs();
+  document.querySelectorAll(".lab-layout[data-sidebar-id]").forEach((layout) => {
+    const id = layout.dataset.sidebarId;
+    applySidebarState(layout, Boolean(prefs[id]));
+    const btn = layout.querySelector(".sidebar-toggle-btn");
+    if (btn) {
+      btn.addEventListener("click", () => toggleSidebar(id));
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "b") {
+      const activeLayout = document.querySelector(".tab-panel.active .lab-layout[data-sidebar-id]");
+      if (!activeLayout) return;
+      e.preventDefault();
+      toggleSidebar(activeLayout.dataset.sidebarId);
+    }
+  });
+}
+
 // Initial load
+initCollapsibleSidebars();
 initStudyGuides();
 refreshQuickStats();

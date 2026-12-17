@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Simulado Técnico — SQL Server & Integração via API</title>
-  <link rel="stylesheet" href="/static/styles.css?v=4" />
+  <link rel="stylesheet" href="/static/styles.css?v=5" />
 </head>
 <body>
   <header class="topbar">
@@ -28,20 +28,44 @@
   <main class="container">
     <!-- ==================== TAB 0: MATERIAL DE ESTUDO ==================== -->
     <section id="tab-study" class="tab-panel active">
-      <div class="lab-layout">
-        <aside class="lab-sidebar">
-          <div class="card">
-            <h3>Apostilas Pré-Entrevista</h3>
-            <p class="muted small-text">Estude cada módulo antes de ir para o Quiz e os Laboratórios práticos.</p>
-            <div id="study-guides-list" class="list-stack"></div>
-          </div>
-          <div class="card">
-            <h3>Começar a Praticar</h3>
-            <div class="list-stack">
-              <button class="btn primary" id="btn-jump-warmup-quiz">1. Quiz de Aquecimento SQL (Nível 0) →</button>
-              <button class="btn secondary" data-jump="sql-lab">2. Lab SQL Server (6 Aquec. + 12 Entrev.) →</button>
-              <button class="btn secondary" data-jump="api-lab">3. Lab API & HTTP (8 Missões) →</button>
-              <button class="btn ghost" data-jump="quiz">4. Simulado Completo de Entrevista →</button>
+      <div class="lab-layout" data-sidebar-id="study">
+        <aside class="lab-sidebar" aria-label="Apostilas e atalhos">
+          <button
+            type="button"
+            class="sidebar-toggle-btn"
+            data-sidebar-toggle="study"
+            aria-controls="sidebar-content-study"
+            aria-expanded="true"
+            title="Recolher painel lateral (Ctrl+B)"
+          >
+            <span class="sidebar-toggle-title">
+              <svg class="sidebar-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.4" />
+                <line x1="6" y1="2.5" x2="6" y2="13.5" stroke="currentColor" stroke-width="1.4" />
+              </svg>
+              <span class="sidebar-toggle-label">Apostilas & Atalhos</span>
+            </span>
+            <span class="sidebar-toggle-action">
+              <span class="sidebar-toggle-text">Recolher</span>
+              <svg class="sidebar-toggle-chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <path d="M10 3.5L5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </span>
+          </button>
+          <div class="sidebar-content" id="sidebar-content-study">
+            <div class="card">
+              <h3>Apostilas Pré-Entrevista</h3>
+              <p class="muted small-text">Estude cada módulo antes de ir para o Quiz e os Laboratórios práticos.</p>
+              <div id="study-guides-list" class="list-stack"></div>
+            </div>
+            <div class="card">
+              <h3>Começar a Praticar</h3>
+              <div class="list-stack">
+                <button class="btn primary" id="btn-jump-warmup-quiz">1. Quiz de Aquecimento SQL (Nível 0) →</button>
+                <button class="btn secondary" data-jump="sql-lab">2. Lab SQL Server (6 Aquec. + 12 Entrev.) →</button>
+                <button class="btn secondary" data-jump="api-lab">3. Lab API & HTTP (8 Missões) →</button>
+                <button class="btn ghost" data-jump="quiz">4. Simulado Completo de Entrevista →</button>
+              </div>
             </div>
           </div>
         </aside>
@@ -97,23 +121,47 @@
 
     <!-- ==================== TAB 2: SQL LAB ==================== -->
     <section id="tab-sql-lab" class="tab-panel">
-      <div class="lab-layout">
-        <aside class="lab-sidebar">
-          <div class="card">
-            <div class="card-header-row">
-              <h3>Desafios Práticos (18)</h3>
-              <button id="btn-sql-free" class="btn small ghost" title="Modo Livre">Modo Livre</button>
+      <div class="lab-layout" data-sidebar-id="sql-lab">
+        <aside class="lab-sidebar" aria-label="Desafios SQL e schema do banco">
+          <button
+            type="button"
+            class="sidebar-toggle-btn"
+            data-sidebar-toggle="sql-lab"
+            aria-controls="sidebar-content-sql-lab"
+            aria-expanded="true"
+            title="Recolher painel lateral (Ctrl+B)"
+          >
+            <span class="sidebar-toggle-title">
+              <svg class="sidebar-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.4" />
+                <line x1="6" y1="2.5" x2="6" y2="13.5" stroke="currentColor" stroke-width="1.4" />
+              </svg>
+              <span class="sidebar-toggle-label">Desafios & Schema</span>
+            </span>
+            <span class="sidebar-toggle-action">
+              <span class="sidebar-toggle-text">Recolher</span>
+              <svg class="sidebar-toggle-chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <path d="M10 3.5L5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </span>
+          </button>
+          <div class="sidebar-content" id="sidebar-content-sql-lab">
+            <div class="card">
+              <div class="card-header-row">
+                <h3>Desafios Práticos (18)</h3>
+                <button id="btn-sql-free" class="btn small ghost" title="Modo Livre">Modo Livre</button>
+              </div>
+              <div id="sql-challenges-list" class="list-stack"></div>
             </div>
-            <div id="sql-challenges-list" class="list-stack"></div>
-          </div>
 
-          <div class="card">
-            <div class="card-header-row">
-              <h3>Schema & Índices</h3>
-              <button id="btn-sql-reset" class="btn small danger-ghost">Resetar DB</button>
+            <div class="card">
+              <div class="card-header-row">
+                <h3>Schema & Índices</h3>
+                <button id="btn-sql-reset" class="btn small danger-ghost">Resetar DB</button>
+              </div>
+              <p class="muted small-text" id="sql-engine-label">Carregando schema...</p>
+              <div id="sql-schema-tree" class="schema-tree"></div>
             </div>
-            <p class="muted small-text" id="sql-engine-label">Carregando schema...</p>
-            <div id="sql-schema-tree" class="schema-tree"></div>
           </div>
         </aside>
 
@@ -176,27 +224,51 @@
 
     <!-- ==================== TAB 3: API LAB ==================== -->
     <section id="tab-api-lab" class="tab-panel">
-      <div class="lab-layout">
-        <aside class="lab-sidebar">
-          <div class="card">
-            <div class="card-header-row">
-              <h3>Missões API (8)</h3>
-              <button id="btn-api-reset" class="btn small danger-ghost">Resetar Mock</button>
+      <div class="lab-layout" data-sidebar-id="api-lab">
+        <aside class="lab-sidebar" aria-label="Missões API e credenciais">
+          <button
+            type="button"
+            class="sidebar-toggle-btn"
+            data-sidebar-toggle="api-lab"
+            aria-controls="sidebar-content-api-lab"
+            aria-expanded="true"
+            title="Recolher painel lateral (Ctrl+B)"
+          >
+            <span class="sidebar-toggle-title">
+              <svg class="sidebar-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.4" />
+                <line x1="6" y1="2.5" x2="6" y2="13.5" stroke="currentColor" stroke-width="1.4" />
+              </svg>
+              <span class="sidebar-toggle-label">Missões & Credenciais</span>
+            </span>
+            <span class="sidebar-toggle-action">
+              <span class="sidebar-toggle-text">Recolher</span>
+              <svg class="sidebar-toggle-chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <path d="M10 3.5L5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </span>
+          </button>
+          <div class="sidebar-content" id="sidebar-content-api-lab">
+            <div class="card">
+              <div class="card-header-row">
+                <h3>Missões API (8)</h3>
+                <button id="btn-api-reset" class="btn small danger-ghost">Resetar Mock</button>
+              </div>
+              <div id="api-missions-list" class="list-stack"></div>
             </div>
-            <div id="api-missions-list" class="list-stack"></div>
-          </div>
 
-          <div class="card">
-            <h3>Credenciais da Mock API</h3>
-            <ul class="cred-list">
-              <li><strong>Admin (Escrita/Delete):</strong><br /><code>Bearer tok-admin-2026</code></li>
-              <li><strong>Read-Only (403 em escrita):</strong><br /><code>Bearer tok-readonly-2026</code></li>
-              <li><strong>Expirado (401):</strong><br /><code>Bearer tok-expired-2025</code></li>
-              <li><strong>ERP Legado (API Key):</strong><br /><code>X-API-Key: ak-partner-999</code></li>
-            </ul>
-            <p class="muted small-text">
-              Dica: teste também <code>X-Simulate-Status: 429</code> ou <code>500</code> nos headers!
-            </p>
+            <div class="card">
+              <h3>Credenciais da Mock API</h3>
+              <ul class="cred-list">
+                <li><strong>Admin (Escrita/Delete):</strong><br /><code>Bearer tok-admin-2026</code></li>
+                <li><strong>Read-Only (403 em escrita):</strong><br /><code>Bearer tok-readonly-2026</code></li>
+                <li><strong>Expirado (401):</strong><br /><code>Bearer tok-expired-2025</code></li>
+                <li><strong>ERP Legado (API Key):</strong><br /><code>X-API-Key: ak-partner-999</code></li>
+              </ul>
+              <p class="muted small-text">
+                Dica: teste também <code>X-Simulate-Status: 429</code> ou <code>500</code> nos headers!
+              </p>
+            </div>
           </div>
         </aside>
 
@@ -323,6 +395,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=4"></script>
+  <script src="/static/app.js?v=5"></script>
 </body>
 </html>

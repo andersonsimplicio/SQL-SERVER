@@ -65,10 +65,18 @@ class TestWebAndMockApi(unittest.TestCase):
         st, _, html = self.request("GET", "/")
         self.assertEqual(st, 200)
         self.assertIn("Simulado Técnico: SQL Server & API", html)
+        for sidebar_id in ("study", "sql-lab", "api-lab"):
+            self.assertIn(f'data-sidebar-id="{sidebar_id}"', html)
+            self.assertIn(f'data-sidebar-toggle="{sidebar_id}"', html)
+
+        st_css, _, css = self.request("GET", "/static/styles.css")
+        self.assertEqual(st_css, 200)
+        self.assertIn(".lab-layout.sidebar-collapsed", css)
 
         st_js, _, js = self.request("GET", "/static/app.js")
         self.assertEqual(st_js, 200)
         self.assertIn("startQuiz", js)
+        self.assertIn("initCollapsibleSidebars", js)
 
         st_h, _, body = self.request("GET", "/api/health")
         self.assertEqual(st_h, 200)
