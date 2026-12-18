@@ -13,6 +13,10 @@ const state = {
   },
   sqlChallenges: [],
   activeSqlChallenge: null,
+  arenaChallenges: [],
+  activeArenaChallenge: null,
+  arenaConceptsLibrary: [],
+  activeArenaConceptId: null,
   apiMissions: [],
   activeApiMission: null,
   flashcards: [],
@@ -189,6 +193,7 @@ function switchTab(target) {
   if (target === "study" && state.studyGuides.length === 0) initStudyGuides();
   if (target === "progress") loadProgress();
   if (target === "sql-lab" && state.sqlChallenges.length === 0) initSqlLab();
+  if (target === "sql-arena" && state.arenaChallenges.length === 0) initSqlArena();
   if (target === "api-lab" && state.apiMissions.length === 0) initApiLab();
   if (target === "flashcards" && state.flashcards.length === 0) initFlashcards();
 }
@@ -521,11 +526,12 @@ async function initSqlLab() {
   await Promise.all([loadSqlSchema(), loadSqlChallenges()]);
 }
 
-async function loadSqlSchema() {
-  const schema = await apiFetch("/api/sql/schema");
-  document.getElementById("sql-engine-label").textContent = schema.engine;
-  const tree = document.getElementById("sql-schema-tree");
-  tree.innerHTML = schema.tables
+function renderSchemaTreeInto(schema, labelId, treeId) {
+  const labelEl = document.getElementById(labelId);
+  const treeEl = document.getElementById(treeId);
+  if (!labelEl || !treeEl) return;
+  labelEl.textContent = schema.engine;
+  treeEl.innerHTML = schema.tables
     .map((t) => {
       const cols = t.columns
         .map((c) => `<li>${esc(c.name)} <span class="muted">${esc(c.type)}${c.pk ? " PK" : ""}${c.notnull ? "" : " NULL"}</span></li>`)
@@ -541,6 +547,12 @@ async function loadSqlSchema() {
         </details>`;
     })
     .join("");
+}
+
+async function loadSqlSchema() {
+  const schema = await apiFetch("/api/sql/schema");
+  renderSchemaTreeInto(schema, "sql-engine-label", "sql-schema-tree");
+  renderSchemaTreeInto(schema, "arena-engine-label", "arena-schema-tree");
 }
 
 async function loadSqlChallenges() {
@@ -598,12 +610,12 @@ function selectSqlChallenge(ch) {
   renderSqlChallengesList();
 }
 
-function renderSqlExecution(res) {
-  const tableDiv = document.getElementById("sql-result-table");
-  const planDiv = document.getElementById("sql-plan-view");
-  const findingsDiv = document.getElementById("sql-findings-view");
-  const compatDiv = document.getElementById("sql-compat-notes");
-  const meta = document.getElementById("sql-meta");
+function renderSqlExecutionInto(res, ids) {
+  const tableDiv = document.getElementById(ids.table);
+  const planDiv = document.getElementById(ids.plan);
+  const findingsDiv = document.getElementById(ids.findings);
+  const compatDiv = document.getElementById(ids.compat);
+  const meta = document.getElementById(ids.meta);
 
   compatDiv.innerHTML = (res.compat_notes || [])
     .map((n) => `<div class="callout info small-text" style="margin:0 0 10px">${fmtInline(n)}</div>`)
@@ -652,6 +664,16 @@ function renderSqlExecution(res) {
       </div>`
     )
     .join("");
+}
+
+function renderSqlExecution(res) {
+  renderSqlExecutionInto(res, {
+    table: "sql-result-table",
+    plan: "sql-plan-view",
+    findings: "sql-findings-view",
+    compat: "sql-compat-notes",
+    meta: "sql-meta",
+  });
 }
 
 async function runSql() {
@@ -706,6 +728,202 @@ document.getElementById("sql-editor").addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
     e.preventDefault();
     runSql();
+  }
+});
+
+// ==================== 2B. SQL ARENA (SEM DICAS + CONCEITO RETRÁTIL) ====================
+async function initSqlArena() {
+  await Promise.all([loadSqlSchema(), loadArenaChallenges()]);
+}
+
+async function loadArenaChallenges() {
+  const data = await apiFetch("/api/sql-arena/challenges");
+  state.arenaChallenges = data.challenges || [];
+  state.arenaConceptsLibrary = data.concepts_library || [];
+  if (!state.activeArenaConceptId && state.arenaConceptsLibrary.length > 0) {
+    state.activeArenaConceptId = state.arenaConceptsLibrary[0].id;
+  }
+  renderArenaChallengesList();
+  if (!state.activeArenaChallenge && state.arenaChallenges.length > 0) {
+    selectArenaChallenge(state.arenaChallenges[0]);
+  }
+}
+
+function renderArenaChallengesList() {
+  const el = document.getElementById("arena-challenges-list");
+  if (!el) return;
+
+  const solvedCount = state.arenaChallenges.filter((c) => c.solved).length;
+  const counterEl = document.getElementById("arena-solved-counter");
+  if (counterEl) counterEl.textContent = `(${solvedCount}/${state.arenaChallenges.length})`;
+
+  const basico = state.arenaChallenges.filter((c) => c.track === "basico");
+  const inter = state.arenaChallenges.filter((c) => c.track === "intermediario");
+  const avancado = state.arenaChallenges.filter((c) => c.track === "avancado");
+
+  const renderItem = (c) => {
+    const active = state.activeArenaChallenge && state.activeArenaChallenge.id === c.id;
+    return `
+      <button class="list-item ${active ? "active" : ""}" data-aid="${esc(c.id)}">
+        <span>${esc(c.title)}</span>
+        ${c.solved ? '<span class="check-dot" title="Resolvido">✓</span>' : ""}
+      </button>`;
+  };
+
+  el.innerHTML = `
+    <div class="track-heading">Nível 1: Básico — SELECT & NULL (${basico.length})</div>
+    ${basico.map(renderItem).join("")}
+    <div class="track-heading mid">Nível 2: Intermediário — GROUP BY & JOINs (${inter.length})</div>
+    ${inter.map(renderItem).join("")}
+    <div class="track-heading advanced">Nível 3: Avançado — CTEs, Window & SARG (${avancado.length})</div>
+    ${avancado.map(renderItem).join("")}
+  `;
+  el.querySelectorAll(".list-item").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const ch = state.arenaChallenges.find((x) => x.id === btn.dataset.aid);
+      if (ch) selectArenaChallenge(ch);
+    });
+  });
+}
+
+function setArenaConceptOpen(open) {
+  const drawer = document.getElementById("arena-concept-drawer");
+  const body = document.getElementById("arena-concept-body");
+  const btn = document.getElementById("btn-arena-concept-toggle");
+  const textEl = document.getElementById("arena-concept-toggle-text");
+  if (!drawer || !body || !btn) return;
+  drawer.classList.toggle("collapsed", !open);
+  body.classList.toggle("hidden", !open);
+  btn.setAttribute("aria-expanded", String(open));
+  if (textEl) textEl.textContent = open ? "Recolher conceito" : "Abrir conceito";
+}
+
+function renderConceptDetailHtml(concept) {
+  if (!concept) return '<p class="muted small-text">Selecione um conceito para consultar.</p>';
+  const checks = (concept.checklist || []).map((item) => `<li>${fmtInline(item)}</li>`).join("");
+  return `
+    <p class="concept-summary">${fmtInline(concept.summary)}</p>
+    <div class="field-label">Modelo genérico de sintaxe (para relembrar e testar):</div>
+    <pre class="concept-code">${esc(concept.syntax)}</pre>
+    ${checks ? `<ul class="concept-checklist">${checks}</ul>` : ""}
+    ${concept.watch_out ? `<div class="callout warning small-text" style="margin:0"><strong>Atenção:</strong> ${fmtInline(concept.watch_out)}</div>` : ""}
+  `;
+}
+
+function renderArenaConceptDrawer() {
+  const titleEl = document.getElementById("arena-concept-toggle-title");
+  const bodyEl = document.getElementById("arena-concept-body");
+  if (!titleEl || !bodyEl) return;
+
+  const ch = state.activeArenaChallenge;
+  if (ch && ch.concept) {
+    titleEl.textContent = `Conceito para Testar: ${ch.concept.title}`;
+    bodyEl.innerHTML = renderConceptDetailHtml(ch.concept);
+    return;
+  }
+
+  // Modo Livre: biblioteca interativa de conceitos (do SELECT básico ao avançado)
+  titleEl.textContent = "Conceitos T-SQL para Testar (Básico → Avançado)";
+  const lib = state.arenaConceptsLibrary || [];
+  const active = lib.find((c) => c.id === state.activeArenaConceptId) || lib[0];
+  const pills = lib
+    .map(
+      (c) =>
+        `<button type="button" class="concept-tab-pill ${active && active.id === c.id ? "active" : ""}" data-concept-id="${esc(c.id)}">${esc(c.label)}</button>`
+    )
+    .join("");
+  bodyEl.innerHTML = `
+    <div class="concept-tabs">${pills}</div>
+    ${renderConceptDetailHtml(active)}
+  `;
+  bodyEl.querySelectorAll(".concept-tab-pill").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      state.activeArenaConceptId = pill.dataset.conceptId;
+      renderArenaConceptDrawer();
+    });
+  });
+}
+
+function selectArenaChallenge(ch) {
+  state.activeArenaChallenge = ch;
+  document.getElementById("arena-ch-cat").textContent = ch ? ch.category : "Modo Livre";
+  document.getElementById("arena-ch-diff").textContent = ch ? ch.difficulty : "Básico ao Avançado";
+  document.getElementById("arena-ch-title").textContent = ch ? ch.title : "Console SQL Sem Dicas (Modo Livre)";
+  document.getElementById("arena-ch-desc").innerHTML = ch
+    ? fmtInline(ch.description)
+    : "Pratique livremente escrevendo consultas T-SQL do zero (do `SELECT` básico até CTEs, Window Functions e SARGability). Use a aba retrátil abaixo se quiser revisar algum conceito.";
+
+  // Sempre começa com editor 100% limpo (sem dicas/código pré-preenchido!)
+  document.getElementById("arena-editor").value = "";
+  document.getElementById("btn-arena-check").classList.toggle("hidden", !ch);
+  document.getElementById("arena-feedback").classList.add("hidden");
+
+  // Aba de conceito começa retraída em cada novo desafio
+  renderArenaConceptDrawer();
+  setArenaConceptOpen(false);
+  renderArenaChallengesList();
+}
+
+function renderArenaExecution(res) {
+  renderSqlExecutionInto(res, {
+    table: "arena-result-table",
+    plan: "arena-plan-view",
+    findings: "arena-findings-view",
+    compat: "arena-compat-notes",
+    meta: "arena-meta",
+  });
+}
+
+async function runArenaSql() {
+  const sql = document.getElementById("arena-editor").value;
+  document.getElementById("arena-feedback").classList.add("hidden");
+  const res = await apiFetch("/api/sql/execute", { method: "POST", body: JSON.stringify({ sql }) });
+  renderArenaExecution(res);
+}
+
+async function checkArenaSql() {
+  if (!state.activeArenaChallenge) return;
+  const sql = document.getElementById("arena-editor").value;
+  const res = await apiFetch("/api/sql-arena/challenge/check", {
+    method: "POST",
+    body: JSON.stringify({ challenge_id: state.activeArenaChallenge.id, sql }),
+  });
+  if (res.execution) renderArenaExecution(res.execution);
+
+  const fb = document.getElementById("arena-feedback");
+  fb.classList.remove("hidden");
+  fb.innerHTML = `
+    <div class="callout ${res.passed ? "success" : "warning"}" style="margin-bottom:14px">
+      <strong>${res.passed ? "Desafio Aprovado!" : "Ajuste necessário:"}</strong> ${fmtInline(res.feedback || res.error)}
+      ${res.explanation ? `<p style="margin:6px 0 0" class="small-text">${fmtInline(res.explanation)}</p>` : ""}
+    </div>`;
+
+  if (res.passed) {
+    state.activeArenaChallenge.solved = true;
+    renderArenaChallengesList();
+    refreshQuickStats();
+  }
+}
+
+document.getElementById("btn-arena-concept-toggle").addEventListener("click", () => {
+  const drawer = document.getElementById("arena-concept-drawer");
+  setArenaConceptOpen(drawer.classList.contains("collapsed"));
+});
+document.getElementById("btn-arena-run").addEventListener("click", runArenaSql);
+document.getElementById("btn-arena-check").addEventListener("click", checkArenaSql);
+document.getElementById("btn-arena-free").addEventListener("click", () => selectArenaChallenge(null));
+document.getElementById("btn-arena-clear").addEventListener("click", () => {
+  document.getElementById("arena-editor").value = "";
+  document.getElementById("arena-editor").focus();
+});
+document.getElementById("btn-arena-reset").addEventListener("click", async () => {
+  await apiFetch("/api/sql/reset", { method: "POST" });
+  await loadSqlSchema();
+});
+document.getElementById("arena-editor").addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+    e.preventDefault();
+    runArenaSql();
   }
 });
 
@@ -865,7 +1083,8 @@ async function refreshQuickStats() {
   if (qs) {
     qs.innerHTML = `
       <div class="stat-chip"><strong>${p.quiz_avg_score}%</strong><span>Média nos Simulados</span></div>
-      <div class="stat-chip"><strong>${p.sql_solved_count} / ${p.sql_total}</strong><span>Desafios SQL Resolvidos</span></div>
+      <div class="stat-chip"><strong>${p.sql_solved_count} / ${p.sql_total}</strong><span>Lab SQL Guiado</span></div>
+      <div class="stat-chip"><strong>${p.arena_solved_count || 0} / ${p.arena_total || 15}</strong><span>Lab SQL Sem Dicas</span></div>
       <div class="stat-chip"><strong>${p.api_solved_count} / ${p.api_total}</strong><span>Missões API Concluídas</span></div>`;
   }
 }
@@ -875,7 +1094,8 @@ async function loadProgress() {
   document.getElementById("progress-cards").innerHTML = `
     <div class="stat-card"><div class="big">${p.quiz_attempts_count}</div><div class="label">Simulados realizados</div></div>
     <div class="stat-card"><div class="big">${p.quiz_avg_score}%</div><div class="label">Média geral no Quiz</div></div>
-    <div class="stat-card"><div class="big">${p.sql_solved_count} / ${p.sql_total}</div><div class="label">Desafios SQL Server</div></div>
+    <div class="stat-card"><div class="big">${p.sql_solved_count} / ${p.sql_total}</div><div class="label">Lab SQL Guiado</div></div>
+    <div class="stat-card"><div class="big">${p.arena_solved_count || 0} / ${p.arena_total || 15}</div><div class="label">Lab SQL Sem Dicas</div></div>
     <div class="stat-card"><div class="big">${p.api_solved_count} / ${p.api_total}</div><div class="label">Missões de API</div></div>
   `;
 

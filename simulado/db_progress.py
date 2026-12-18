@@ -36,6 +36,14 @@ CREATE TABLE IF NOT EXISTS api_mission_progress (
     attempts INTEGER NOT NULL DEFAULT 0,
     solved_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS sql_arena_progress (
+    challenge_id TEXT PRIMARY KEY,
+    solved INTEGER NOT NULL DEFAULT 0,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_sql TEXT,
+    solved_at TEXT
+);
 """
 
 
@@ -128,7 +136,32 @@ class ProgressStore:
         finally:
             conn.close()
 
-    def get_summary(self, total_sql: int, total_api: int) -> dict[str, Any]:
+    def record_arena_attempt(self, challenge_id: str, passed: bool, sql_text: str) -> None:
+        now = _dt.datetime.now().isoformat(timespec="seconds")
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT solved, attempts, solved_at FROM sql_arena_progress WHERE challenge_id = ?",
+                (challenge_id,),
+            ).fetchone()
+            if row:
+                new_solved = 1 if (row["solved"] or passed) else 0
+                solved_at = row["solved_at"] or (now if passed else None)
+                conn.execute(
+                    "UPDATE sql_arena_progress SET solved=?, attempts=?, last_sql=?, solved_at=? WHERE challenge_id=?",
+                    (new_solved, row["attempts"] + 1, sql_text, solved_at, challenge_id),
+                )
+            else:
+                conn.execute(
+                    "INSERT INTO sql_arena_progress (challenge_id, solved, attempts, last_sql, solved_at) "
+                    "VALUES (?, ?, 1, ?, ?)",
+                    (challenge_id, 1 if passed else 0, sql_text, now if passed else None),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def get_summary(self, total_sql: int, total_api: int, total_arena: int = 0) -> dict[str, Any]:
         conn = self._connect()
         try:
             quiz_rows = conn.execute(
@@ -136,9 +169,11 @@ class ProgressStore:
                 "FROM quiz_attempts ORDER BY id DESC LIMIT 20"
             ).fetchall()
             sql_rows = conn.execute("SELECT challenge_id, solved, attempts, solved_at FROM sql_challenge_progress").fetchall()
+            arena_rows = conn.execute("SELECT challenge_id, solved, attempts, solved_at FROM sql_arena_progress").fetchall()
             api_rows = conn.execute("SELECT mission_id, solved, attempts, solved_at FROM api_mission_progress").fetchall()
 
             sql_solved = [r["challenge_id"] for r in sql_rows if r["solved"]]
+            arena_solved = [r["challenge_id"] for r in arena_rows if r["solved"]]
             api_solved = [r["mission_id"] for r in api_rows if r["solved"]]
             avg_score = (
                 round(sum(r["score_pct"] for r in quiz_rows) / len(quiz_rows), 1)
@@ -152,6 +187,9 @@ class ProgressStore:
                 "sql_solved_ids": sql_solved,
                 "sql_solved_count": len(sql_solved),
                 "sql_total": total_sql,
+                "arena_solved_ids": arena_solved,
+                "arena_solved_count": len(arena_solved),
+                "arena_total": total_arena,
                 "api_solved_ids": api_solved,
                 "api_solved_count": len(api_solved),
                 "api_total": total_api,
@@ -164,6 +202,7 @@ class ProgressStore:
         try:
             conn.execute("DELETE FROM quiz_attempts")
             conn.execute("DELETE FROM sql_challenge_progress")
+            conn.execute("DELETE FROM sql_arena_progress")
             conn.execute("DELETE FROM api_mission_progress")
             conn.commit()
         finally:

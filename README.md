@@ -17,14 +17,27 @@ Aplicação web local, rápida e **sem dependências externas** (Python 3 + SQLi
 2. **Laboratório SQL Server (Emulador Real sobre SQLite)**:
    - Banco relacional pré-populado (`Clientes`, `Produtos`, `Pedidos`, `ItensPedido`, `Pagamentos`, `LogsIntegracao`) com índices realistas e casos de `NULL`.
    - Camada de compatibilidade T-SQL: suporta `ISNULL`, `TOP N`, `YEAR`/`MONTH`/`DAY`, `LEN`, `LEFT`, `RIGHT`, `CHARINDEX`, `DATEDIFF`, `GETDATE`, `WITH (NOLOCK)` (com alerta didático!).
-   - **18 Desafios Práticos** (6 de **Aquecimento SQL** + 12 de **Entrevista / Avançado**) com correção automática de resultado **e** verificação de Plano de Execução (`Index Seek` vs `Scan`) + Analisador de SARGability.
-3. **Laboratório API & Troubleshooting (Mock API Real)**:
+   - **18 Desafios Práticos Guiados** (6 de **Aquecimento SQL** + 12 de **Entrevista / Avançado**) com correção automática de resultado **e** verificação de Plano de Execução (`Index Seek` vs `Scan`) + Analisador de SARGability.
+3. **Lab SQL (Sem Dicas) — Do `SELECT` Básico ao Avançado**:
+   - **15 Desafios Práticos do Zero** (5 Básicos + 5 Intermediários + 5 Avançados) **sem código pré-preenchido, sem dicas e sem gabarito**.
+   - **Aba Retrátil de Conceitos** (retraída por padrão) com modelo genérico de sintaxe, checklist mental e pegadinhas para revisar enquanto testa (incluindo biblioteca interativa de 6 conceitos no *Modo Livre*).
+4. **Laboratório API & Troubleshooting (Mock API Real)**:
    - Endpoints reais em `/mock-api/v1/orders`, `/mock-api/v1/payments` e `/mock-api/v1/flaky/sync`.
    - **8 Missões Práticas** cobrindo `401` vs `403`, `400` vs `422`, `Idempotency-Key` + `409 Conflict`, `PATCH` vs `PUT`, paginação por cursor, XML + `X-API-Key`, falha transitória `503` + `Retry-After` e `DELETE` (`204`/`404`).
-4. **Flashcards, Tabela Rápida HTTP e Painel de Progresso** persistido em SQLite (`data/study_progress.db`).
-5. **Skill de Estudo no Workspace** em `.agents/skills/sql-server-api-interview/` com guias de referência prontos.
+5. **Flashcards, Tabela Rápida HTTP e Painel de Progresso** persistido em SQLite (`data/study_progress.db`).
+6. **Skill de Estudo no Workspace** em `.agents/skills/sql-server-api-interview/` com guias de referência prontos.
 
-## Como Executar
+## Como Executar (Inclusive em Outros Computadores)
+
+### 1. Popular a base de dados local (`data/lab_sql.db` e `data/study_progress.db`)
+
+```bash
+python3 seed_db.py
+```
+
+*(Opções úteis: `python3 seed_db.py --reset-progress` para zerar também o histórico de progresso, ou `python3 seed_db.py --data-dir ./meu_dir`.)*
+
+### 2. Iniciar a aplicação web
 
 ```bash
 python3 app.py --port 8000

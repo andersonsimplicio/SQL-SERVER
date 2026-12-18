@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Simulado Técnico — SQL Server & Integração via API</title>
-  <link rel="stylesheet" href="/static/styles.css?v=5" />
+  <link rel="stylesheet" href="/static/styles.css?v=6" />
 </head>
 <body>
   <header class="topbar">
@@ -19,6 +19,7 @@
       <button class="tab-btn active" data-tab="study">Material de Estudo</button>
       <button class="tab-btn" data-tab="quiz">Simulado Quiz</button>
       <button class="tab-btn" data-tab="sql-lab">Lab SQL Server</button>
+      <button class="tab-btn" data-tab="sql-arena">Lab SQL (Sem Dicas)</button>
       <button class="tab-btn" data-tab="api-lab">Lab API & HTTP</button>
       <button class="tab-btn" data-tab="flashcards">Flashcards & Guia</button>
       <button class="tab-btn" data-tab="progress">Progresso</button>
@@ -63,8 +64,9 @@
               <div class="list-stack">
                 <button class="btn primary" id="btn-jump-warmup-quiz">1. Quiz de Aquecimento SQL (Nível 0) →</button>
                 <button class="btn secondary" data-jump="sql-lab">2. Lab SQL Server (6 Aquec. + 12 Entrev.) →</button>
-                <button class="btn secondary" data-jump="api-lab">3. Lab API & HTTP (8 Missões) →</button>
-                <button class="btn ghost" data-jump="quiz">4. Simulado Completo de Entrevista →</button>
+                <button class="btn secondary" data-jump="sql-arena">3. Lab SQL Sem Dicas (15 Básico→Avançado) →</button>
+                <button class="btn secondary" data-jump="api-lab">4. Lab API & HTTP (8 Missões) →</button>
+                <button class="btn ghost" data-jump="quiz">5. Simulado Completo de Entrevista →</button>
               </div>
             </div>
           </div>
@@ -216,6 +218,135 @@
                 <p class="muted">O plano de execução (`EXPLAIN QUERY PLAN` mapeado para SQL Server) aparecerá aqui.</p>
               </div>
               <div id="sql-findings-view" class="findings-stack"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2B: SQL ARENA (SEM DICAS + CONCEITO RETRÁTIL) ==================== -->
+    <section id="tab-sql-arena" class="tab-panel">
+      <div class="lab-layout" data-sidebar-id="sql-arena">
+        <aside class="lab-sidebar" aria-label="Desafios SQL sem dicas e schema">
+          <button
+            type="button"
+            class="sidebar-toggle-btn"
+            data-sidebar-toggle="sql-arena"
+            aria-controls="sidebar-content-sql-arena"
+            aria-expanded="true"
+            title="Recolher painel lateral (Ctrl+B)"
+          >
+            <span class="sidebar-toggle-title">
+              <svg class="sidebar-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.4" />
+                <line x1="6" y1="2.5" x2="6" y2="13.5" stroke="currentColor" stroke-width="1.4" />
+              </svg>
+              <span class="sidebar-toggle-label">Arena & Schema</span>
+            </span>
+            <span class="sidebar-toggle-action">
+              <span class="sidebar-toggle-text">Recolher</span>
+              <svg class="sidebar-toggle-chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <path d="M10 3.5L5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </span>
+          </button>
+          <div class="sidebar-content" id="sidebar-content-sql-arena">
+            <div class="card">
+              <div class="card-header-row">
+                <h3>Desafios Sem Dicas <span id="arena-solved-counter" class="muted small-text">(0/15)</span></h3>
+                <button id="btn-arena-free" class="btn small ghost" title="Testar livremente sem desafio">Modo Livre</button>
+              </div>
+              <p class="muted small-text" style="margin:0 0 10px">
+                Escreva do zero — sem código pré-preenchido e sem gabarito. Abra a aba retrátil de conceito só quando precisar relembrar a teoria.
+              </p>
+              <div id="arena-challenges-list" class="list-stack"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header-row">
+                <h3>Schema & Índices</h3>
+                <button id="btn-arena-reset" class="btn small danger-ghost">Resetar DB</button>
+              </div>
+              <p class="muted small-text" id="arena-engine-label">Carregando schema...</p>
+              <div id="arena-schema-tree" class="schema-tree"></div>
+            </div>
+          </div>
+        </aside>
+
+        <div class="lab-main">
+          <div id="arena-challenge-banner" class="card challenge-banner">
+            <div class="banner-top">
+              <div>
+                <span class="badge" id="arena-ch-cat">Modo Livre</span>
+                <span class="badge subtle" id="arena-ch-diff">Básico ao Avançado</span>
+                <span class="badge arena-mode-badge">Sem Dicas • Do Zero</span>
+              </div>
+            </div>
+            <h2 id="arena-ch-title">Lab SQL Sem Dicas — Do SELECT Básico ao Avançado</h2>
+            <p id="arena-ch-desc">
+              Selecione um desafio à esquerda para treinar escrevendo SQL do zero, sem código pré-preenchido e sem gabarito.
+            </p>
+          </div>
+
+          <!-- Aba retrátil com conceito teórico para testar -->
+          <div id="arena-concept-drawer" class="card concept-drawer collapsed">
+            <button
+              type="button"
+              id="btn-arena-concept-toggle"
+              class="concept-drawer-toggle"
+              aria-controls="arena-concept-body"
+              aria-expanded="false"
+            >
+              <span class="concept-toggle-left">
+                <svg class="concept-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                  <path d="M2.5 2.75A1.75 1.75 0 0 1 4.25 1h8.25v12.25H4.25A1.75 1.75 0 0 0 2.5 15V2.75Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+                  <path d="M4.25 13.25H12.5V15H4.25a1.75 1.75 0 0 1 0-3.5" fill="none" stroke="currentColor" stroke-width="1.4" />
+                </svg>
+                <span id="arena-concept-toggle-title">Conceito para Testar (Aba Retrátil)</span>
+              </span>
+              <span class="concept-toggle-right">
+                <span class="badge subtle">Só Conceito</span>
+                <span id="arena-concept-toggle-text" class="concept-toggle-text">Abrir conceito</span>
+                <svg class="concept-toggle-chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                  <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </span>
+            </button>
+            <div id="arena-concept-body" class="concept-drawer-body hidden"></div>
+          </div>
+
+          <div class="card editor-card">
+            <div class="editor-header">
+              <span>Editor T-SQL do Zero <span class="muted">(Ctrl+Enter para executar • sem pré-preenchimento)</span></span>
+              <div class="editor-actions">
+                <button id="btn-arena-clear" class="btn small ghost" type="button">Limpar</button>
+                <button id="btn-arena-run" class="btn secondary" type="button">Executar Query</button>
+                <button id="btn-arena-check" class="btn primary hidden" type="button">Validar Desafio</button>
+              </div>
+            </div>
+            <textarea id="arena-editor" spellcheck="false" rows="9" placeholder="Escreva sua consulta T-SQL do zero aqui... (ex.: SELECT ... FROM ...)"></textarea>
+          </div>
+
+          <div id="arena-feedback" class="hidden"></div>
+
+          <div class="results-grid">
+            <div class="card">
+              <div class="card-header-row">
+                <h3>Resultado da Consulta</h3>
+                <span id="arena-meta" class="muted small-text"></span>
+              </div>
+              <div id="arena-compat-notes"></div>
+              <div id="arena-result-table" class="table-wrap">
+                <p class="muted">Escreva e execute uma consulta para visualizar as linhas retornadas.</p>
+              </div>
+            </div>
+
+            <div class="card">
+              <h3>Plano de Execução & SARGability</h3>
+              <div id="arena-plan-view">
+                <p class="muted">O plano de execução (`EXPLAIN QUERY PLAN` mapeado para SQL Server) aparecerá aqui.</p>
+              </div>
+              <div id="arena-findings-view" class="findings-stack"></div>
             </div>
           </div>
         </div>
@@ -395,6 +526,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=5"></script>
+  <script src="/static/app.js?v=6"></script>
 </body>
 </html>

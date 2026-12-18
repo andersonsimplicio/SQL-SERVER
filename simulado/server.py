@@ -10,6 +10,12 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from simulado.content_quiz import CATEGORIES, FLASHCARDS, QUESTIONS, get_questions
+from simulado.content_sql_arena import (
+    ARENA_CONCEPTS_LIBRARY,
+    SQL_ARENA_CHALLENGES,
+    check_arena_challenge,
+    list_arena_challenges_public,
+)
 from simulado.content_sql_challenges import SQL_CHALLENGES, check_challenge
 from simulado.db_lab import SqlLabEngine
 from simulado.db_progress import ProgressStore
@@ -260,7 +266,16 @@ class SimuladoHandler(BaseHTTPRequestHandler):
         ctx = self.server.ctx
 
         if path == "/api/health":
-            self._send_json(200, {"status": "ok", "questions": len(QUESTIONS), "sql_challenges": len(SQL_CHALLENGES), "api_missions": len(API_MISSIONS)})
+            self._send_json(
+                200,
+                {
+                    "status": "ok",
+                    "questions": len(QUESTIONS),
+                    "sql_challenges": len(SQL_CHALLENGES),
+                    "sql_arena_challenges": len(SQL_ARENA_CHALLENGES),
+                    "api_missions": len(API_MISSIONS),
+                },
+            )
             return
 
         if path == "/api/quiz/questions":
@@ -282,21 +297,33 @@ class SimuladoHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/sql/challenges":
-            summary = ctx.progress.get_summary(len(SQL_CHALLENGES), len(API_MISSIONS))
+            summary = ctx.progress.get_summary(len(SQL_CHALLENGES), len(API_MISSIONS), len(SQL_ARENA_CHALLENGES))
             solved_set = set(summary["sql_solved_ids"])
             items = [{**c, "solved": c["id"] in solved_set} for c in SQL_CHALLENGES]
             self._send_json(200, {"challenges": items})
             return
 
+        if path == "/api/sql-arena/challenges":
+            summary = ctx.progress.get_summary(len(SQL_CHALLENGES), len(API_MISSIONS), len(SQL_ARENA_CHALLENGES))
+            solved_set = set(summary["arena_solved_ids"])
+            self._send_json(
+                200,
+                {
+                    "challenges": list_arena_challenges_public(solved_set),
+                    "concepts_library": ARENA_CONCEPTS_LIBRARY,
+                },
+            )
+            return
+
         if path == "/api/missions":
-            summary = ctx.progress.get_summary(len(SQL_CHALLENGES), len(API_MISSIONS))
+            summary = ctx.progress.get_summary(len(SQL_CHALLENGES), len(API_MISSIONS), len(SQL_ARENA_CHALLENGES))
             solved_set = set(summary["api_solved_ids"])
             items = [{**m, "solved": m["id"] in solved_set} for m in API_MISSIONS]
             self._send_json(200, {"missions": items})
             return
 
         if path == "/api/progress":
-            self._send_json(200, ctx.progress.get_summary(len(SQL_CHALLENGES), len(API_MISSIONS)))
+            self._send_json(200, ctx.progress.get_summary(len(SQL_CHALLENGES), len(API_MISSIONS), len(SQL_ARENA_CHALLENGES)))
             return
 
         self._send_json(404, {"error": "not_found", "path": path})
@@ -359,6 +386,19 @@ class SimuladoHandler(BaseHTTPRequestHandler):
             result = check_challenge(ctx.sql_engine, cid, sql_text)
             if result.get("ok"):
                 ctx.progress.record_sql_attempt(cid, bool(result.get("passed")), sql_text)
+            self._send_json(200, result)
+            return
+
+        if path == "/api/sql-arena/challenge/check":
+            payload = self._read_json()
+            if payload is None:
+                self._send_json(400, {"error": "invalid_json"})
+                return
+            cid = str(payload.get("challenge_id", ""))
+            sql_text = str(payload.get("sql", ""))
+            result = check_arena_challenge(ctx.sql_engine, cid, sql_text)
+            if result.get("ok"):
+                ctx.progress.record_arena_attempt(cid, bool(result.get("passed")), sql_text)
             self._send_json(200, result)
             return
 

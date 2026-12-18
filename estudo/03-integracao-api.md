@@ -1,6 +1,6 @@
 # 03. Integração via API — Do Básico ao Troubleshooting
 
-Este módulo começa relembrando a anatomia de uma chamada HTTP e evolui até os conceitos de confiabilidade, contratos e troubleshooting cobrados em entrevistas (e praticados nas 8 missões do **Lab API & HTTP**).
+Este módulo começa relembrando a anatomia de uma chamada HTTP e evolui até os conceitos de **autenticação, contratos, paginação em escala, idempotência, resiliência e troubleshooting** cobrados em entrevistas (e praticados ao vivo nas 8 missões do **Lab API & HTTP**).
 
 ---
 
@@ -10,7 +10,7 @@ Antes de entrar nos detalhes, observe no diagrama abaixo o **ciclo completo de u
 
 ![Fluxo de Integração via API Resiliente: Idempotência, Status Codes, Backoff + Jitter e Retry](./img/05-api-resiliente-idempotencia.jpg)
 
-Quando um sistema (ex.: seu ERP ou backend) conversa com outro via API REST, ele troca mensagens com 4 peças:
+Quando um sistema (ex.: seu ERP ou backend) conversa com outro via API REST, ele troca mensagens compostas por 4 peças:
 
 ```text
 REQUISIÇÃO (Cliente -> Servidor)              RESPOSTA (Servidor -> Cliente)
@@ -22,80 +22,98 @@ REQUISIÇÃO (Cliente -> Servidor)              RESPOSTA (Servidor -> Cliente)
 
 ---
 
-## 2. Métodos HTTP: Quando usar cada um?
+## 2. Métodos HTTP, Autenticação & Paginação em Escala
+
+O infográfico abaixo resume os três pilares que mais geram confusão técnica em integrações reais (e que caem direto em entrevistas): **Auth (`OAuth 2.0/JWT` vs. `API Key`)**, **Semântica HTTP (`PUT` vs. `PATCH`, `Content-Type` vs. `Accept`)** e **Paginação (`Offset` vs. `Cursor/Keyset`)**:
+
+![API REST na Prática: Autenticação OAuth 2.0/JWT vs API Key, PUT vs PATCH, Content-Type vs Accept e Paginação Offset vs Cursor](./img/03-api-auth-paginacao-http.jpg)
+
+### Métodos HTTP: Quando usar cada um?
 
 | Método | Para que serve | Seguro (só leitura)? | Idempotente (repetir = mesmo estado)? |
 | :--- | :--- | :---: | :---: |
 | `GET` | Consultar 1 recurso ou lista | Sim | Sim |
-| `POST` | Criar novo recurso ou disparar ação | Não | **Não** (use `Idempotency-Key`!) |
+| `POST` | Criar novo recurso ou disparar ação | Não | **Não** (proteja com `Idempotency-Key`!) |
 | `PUT` | Substituir o recurso **inteiro** | Não | Sim |
 | `PATCH` | Atualizar **apenas alguns campos** | Não | Depende |
 | `DELETE` | Remover recurso | Não | Sim (recurso continua removido) |
 
-> **Exemplo rápido (`PUT` vs `PATCH`):** para mudar só o `status` do pedido `108` para `'PAGO'`, use **`PATCH /orders/108`** com `{"status": "PAGO"}`. Se usar `PUT` com apenas 1 campo, a API exige todos os campos obrigatórios (substituição completa).
+> **Exemplo rápido (`PUT` vs. `PATCH`):** para mudar apenas o `status` do pedido `108` para `'PAGO'`, use **`PATCH /orders/108`** com `{"status": "PAGO"}`. Se usar `PUT` enviando só 1 campo, a API exige todos os campos obrigatórios (substituição integral) ou sobrescreve os demais com vazio/padrão!
 
 ---
 
 ## 3. Códigos de Status HTTP — Guia de Diagnóstico Rápido
 
-Pense nas centenas como "de quem é a culpa":
-- **`2xx` (Deu certo!)**
-  - `200 OK` (sucesso com resposta), `201 Created` (criado + header `Location`), `204 No Content` (sucesso sem corpo, comum em `DELETE`).
-- **`4xx` (Erro do Cliente — quase nunca retentar cegamente!)**
-  - **`400 Bad Request`**: sintaxe errada (JSON quebrado, parâmetro inválido).
-  - **`401 Unauthorized`**: **autenticação falhou** (*"quem é você?"* — token ausente, inválido ou expirado). Ação: renovar token.
-  - **`403 Forbidden`**: **autorização falhou** (*"sei quem você é, mas não tem permissão/escopo"*).
-  - **`404 Not Found`**: rota ou ID não existe.
-  - **`409 Conflict`**: conflito com estado atual (duplicidade ou `Idempotency-Key` reutilizada com payload diferente).
-  - **`422 Unprocessable Entity`**: JSON válido, mas regra de negócio rejeitou (ex.: `amount: -50`).
-  - **`429 Too Many Requests`**: limite de chamadas excedido (*Rate Limit*). **Pode retentar**, respeitando `Retry-After`!
-- **`5xx` (Erro no Servidor / Rede — candidatos a retry!)**
-  - `500 Internal Server Error` (falha inesperada), `502 Bad Gateway`, `503 Service Unavailable`, `504 Gateway Timeout`.
+Pense nas centenas como **"de quem é a responsabilidade e devo retentar?"**:
+
+| Faixa / Código | Significado | Cenário típico | Fazer Retry? |
+| :--- | :--- | :--- | :--- |
+| **`200` / `201` / `204`** | Sucesso | `200 OK` com corpo; `201 Created` (+ header `Location`); `204 No Content` (sem corpo, comum em `DELETE`) | Não |
+| **`400 Bad Request`** | Sintaxe inválida | JSON malformado, tipo de campo errado ou parâmetro de query inválido | **Não** (corrigir payload) |
+| **`401 Unauthorized`** | Falha de **autenticação** (*"quem é você?"*) | Token ausente, inválido ou expirado | Só **após renovar o token** |
+| **`403 Forbidden`** | Falha de **autorização** (*"sei quem você é, mas sem permissão"*) | Token válido sem escopo/role (ex.: token *read-only* tentando `POST`/`DELETE`) | **Não** |
+| **`404 Not Found`** | Recurso inexistente | Rota errada ou ID não encontrado | **Não** |
+| **`409 Conflict`** | Conflito de estado | Duplicidade ou `Idempotency-Key` reutilizada com payload divergente | **Não** (reconciliar estado) |
+| **`422 Unprocessable`** | Regra de negócio / validação | JSON válido, mas valor negativo (`amount: -50`) ou transição de status proibida | **Não** (corrigir dados) |
+| **`429 Too Many Req`** | *Rate Limit* excedido | Muitas chamadas em pouco tempo | **Sim**, respeitando `Retry-After` |
+| **`500`/`502`/`503`/`504`** | Falha no servidor / gateway / timeout | Instabilidade upstream ou manutenção | **Sim** (Backoff + Jitter + Idempotência) |
 
 ---
 
-## 4. Autenticação: OAuth 2.0 / JWT vs API Key
+## 4. Autenticação: OAuth 2.0 / JWT vs. API Key
 
-- **OAuth 2.0 (`client_credentials`) + JWT (`Authorization: Bearer <token>`)**: padrão moderno para integrações sistema-a-sistema. O cliente troca `client_id`/`client_secret` por um **token temporário** (ex.: 15–60 min) com escopos específicos (`orders:read`, `payments:write`).
-  - **Cuidado**: o JWT é **assinado**, não criptografado — qualquer um pode decodificar o payload em Base64; nunca guarde segredos lá dentro!
-- **API Key (`X-API-Key`)**: chave estática comum em parceiros/legados. **Sempre** trafegue no **header** sobre **HTTPS** — nunca na URL (`?api_key=...`), pois vaza em logs!
-
----
-
-## 5. Payloads JSON vs XML (`Content-Type` e `Accept`)
-
-- **`Content-Type`**: avisa qual formato você está **enviando** no body (`application/json` ou `application/xml`).
-- **`Accept`**: avisa qual formato você quer **receber** na resposta.
-- **JSON**: padrão REST moderno, leve, contrato via OpenAPI / JSON Schema.
-- **XML**: comum em ERPs antigos, SOAP e notas fiscais; exige cuidado com encoding UTF-8, namespaces, XSD e **prevenção contra XXE** (desabilitar entidades externas no parser!).
+- **OAuth 2.0 (`client_credentials`) + JWT (`Authorization: Bearer <token>`):** padrão moderno para integrações sistema-a-sistema (*M2M*). A aplicação troca `client_id`/`client_secret` por um **token temporário** (ex.: 15–60 min) com escopos restritos (`orders:read`, `payments:write`).
+- **Armadilha clássica do JWT:** um JWT (`Header.Payload.Signature`) é **assinado**, **NÃO criptografado**! Qualquer pessoa consegue decodificar o payload em Base64 — nunca coloque senhas, chaves privadas ou dados sensíveis dentro do payload!
+- **API Key (`X-API-Key`):** chave estática comum em ERPs legados e parceiros. **Sempre** trafegue no **header** sobre **HTTPS** — nunca na URL (`?api_key=...`), pois URLs ficam gravadas em texto puro em logs de proxy, CDN e histórico!
 
 ---
 
-## 6. Paginação: Offset/Limit vs Cursor (Keyset)
+## 5. Payloads JSON vs. XML (`Content-Type` e `Accept`)
 
-- **Offset (`?offset=40000&limit=100`)**: simples, mas fica cada vez mais lento (o banco lê e joga fora 40.000 linhas) e **duplica ou pula itens** se entrarem pedidos novos durante a sincronização.
-- **Cursor / Keyset (`?cursor=102&limit=100`)**: envia o último ID lido; no SQL Server vira `WHERE PedidoId > @cursor ORDER BY PedidoId` — faz **`Index Seek` constante (`O(log N)`)** e não perde registros!
+- **`Content-Type`:** avisa ao servidor qual formato você está **enviando** no body (`application/json` ou `application/xml`).
+- **`Accept`:** avisa ao servidor qual formato você quer **receber** na resposta (negociação de conteúdo — ex.: `Accept: application/xml`).
+- **JSON:** padrão REST moderno, leve, contrato documentado com **OpenAPI (Swagger)** / **JSON Schema**.
+- **XML:** muito presente em ERPs legados, SOAP e NF-e; exige atenção com encoding `UTF-8`, *namespaces*, validação via **XSD** e **segurança contra XXE (*XML External Entity*)** — sempre desabilitar entidades externas no parser XML!
+
+---
+
+## 6. Paginação: Offset/Limit vs. Cursor (Keyset)
+
+- **Offset (`?offset=40000&limit=100`):** fácil de implementar, mas degrada gravemente em páginas altas (o banco lê e descarta 40.000 linhas a cada requisição) e **duplica ou pula registros** se entrarem pedidos novos durante a sincronização.
+- **Cursor / Keyset (`?cursor=102&limit=100`):** o cliente envia o último ID/timestamp recebido; no SQL Server isso vira uma query SARGable com **`Index Seek` constante (`O(log N)`)** e consistência total:
+
+```sql
+-- Paginação por Cursor (Keyset) no SQL Server: rápida mesmo na página 10.000!
+SELECT TOP (100) PedidoId, ClienteId, DataPedido, ValorTotal
+FROM Pedidos
+WHERE PedidoId > @UltimoPedidoId
+ORDER BY PedidoId ASC;
+```
 
 ---
 
 ## 7. Idempotência, Timeouts e Retentativas Seguras
 
 ### Por que a `Idempotency-Key` salva você de cobranças duplicadas?
-Imagine que seu sistema chama `POST /payments` e recebe **timeout** após 5 segundos. O parceiro cobrou ou a requisição caiu antes? **Você não sabe.**
-- **Sem idempotência**: se você retentar o `POST`, o cliente pode ser cobrado **2 vezes**.
-- **Com `Idempotency-Key`** (um UUID único gerado antes da tentativa): o servidor grava essa chave em uma coluna **`UNIQUE`** no banco junto com o hash do payload e o resultado:
-  - Se o retry chegar com a **mesma chave e mesmo payload** → devolve o resultado salvo (`X-Idempotent-Replay: true`) sem cobrar de novo!
-  - Se chegar com a **mesma chave e payload diferente** → devolve **`409 Conflict`**.
+
+Imagine que seu backend chama `POST /payments` e recebe **timeout** após 5 segundos. O gateway processou a cobrança ou a chamada caiu no meio do caminho? **Você não sabe.**
+
+- **Sem idempotência:** retentar o `POST` pode cobrar o cliente **2 vezes**.
+- **Com `Idempotency-Key` (UUID único gerado antes da 1ª tentativa):** o servidor persiste essa chave em uma coluna **`UNIQUE`** no banco junto com o **hash do payload** e o resultado:
+  - **Mesma chave + mesmo payload** → devolve o resultado salvo (`X-Idempotent-Replay: true`) sem reprocessar!
+  - **Mesma chave + payload diferente** → devolve **`409 Conflict`** protegendo contra corrupção acidental.
 
 ### Checklist de Resiliência em Integrações
-1. **Timeouts explícitos** (Connect Timeout + Read Timeout) — nunca infinito!
-2. **Retry seletivo**: apenas em falhas transitórias (timeout/rede, `429`, `502`, `503`, `504`). Nunca em `400`/`403`/`404`/`422`.
-3. **Exponential Backoff + Jitter**: aumentar a espera (`1s → 2s → 4s`) + atraso aleatório (*jitter*) para evitar derrubar o parceiro (*Retry Storm*).
-4. **Respeitar `Retry-After`** quando vier em `429`/`503`.
-5. **Circuit Breaker**: interrompe temporariamente chamadas quando o destino está fora do ar.
-6. **Transactional Outbox + DLQ (Dead-Letter Queue)**: grava no SQL Server o pedido + evento na mesma transação (nunca chamar HTTP dentro da transação!), envia via worker e joga falhas definitivas para uma DLQ com alerta e **`X-Correlation-Id`** nos logs.
+
+1. **Timeouts explícitos** (*Connect Timeout* + *Read Timeout*) — nunca deixe chamadas HTTP sem timeout!
+2. **Retry seletivo:** apenas em falhas transitórias (timeout/rede, `429`, `502`, `503`, `504`). Jamais faça retry cego em `400`/`403`/`404`/`422`.
+3. **Exponential Backoff + Jitter:** aumente a espera (`1s → 2s → 4s`) somando atraso aleatório (*jitter*) para evitar derrubar um parceiro se recuperando (*Retry Storm* / *Thundering Herd*).
+4. **Respeite `Retry-After`:** se vier em `429` ou `503`, aguarde exatamente o tempo solicitado.
+5. **Circuit Breaker:** interrompe temporariamente chamadas quando o destino está consistentemente fora do ar, evitando esgotar threads e conexões.
+6. **Transactional Outbox + DLQ (*Dead-Letter Queue*):** grave o pedido e o evento de integração **na mesma transação do SQL Server** (nunca chame HTTP dentro da transação SQL!), envie via *worker* assíncrono e encaminhe falhas definitivas para uma DLQ com alerta e **`X-Correlation-Id`** nos logs para rastreabilidade ponta a ponta.
 
 ---
 
 ## Próximo Passo Prático
+
 Abra a aba **Lab API & HTTP** e execute as **8 Missões Práticas** para ver `401`, `403`, `400`, `422`, `409`, `X-Idempotent-Replay`, XML, Cursor e `503 + Retry-After` acontecendo ao vivo!

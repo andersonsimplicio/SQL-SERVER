@@ -1,39 +1,62 @@
 # 01. SQL Server — Consultas e Otimização (Sincronizado com o Podcast)
 
-> **Como estudar este módulo:** Dê play no podcast **`01-sql-server-consultas.mp3`** (16m55s) acima e acompanhe o texto. Clique nos marcadores **`[🎧 MM:SS]`** para saltar direto para cada explicação do áudio!
+> **Como estudar este módulo:** Dê play no podcast **`01-sql-server-consultas.mp3`** (16m55s) acima e acompanhe o texto. Clique em qualquer marcador **`[🎧 MM:SS]`** para saltar direto para a explicação correspondente no áudio!
 
 ---
 
 ## Abertura: A Cozinha Fora de Ordem `[🎧 00:00]`
 
-Imagine chegar a um restaurante, fazer seu pedido, e o chef decidir preparar a **sobremesa primeiro**, escolher os pratos de cerâmica e **só no final** tirar o papelzinho do bolso para ler qual era o prato principal! Parece absurdo — mas é exatamente assim que o motor relacional do SQL Server processa suas instruções por baixo dos panos.
+Imagine chegar a um restaurante, fazer seu pedido e o chef decidir preparar a **sobremesa primeiro**, escolher os pratos de cerâmica onde a comida será servida e **só no final** tirar o papelzinho do bolso para ler qual era o prato principal! Parece absurdo — mas é exatamente assim que o motor relacional do SQL Server processa suas instruções por baixo dos panos.
 
-Entender essa mecânica encerra a fase de "digitar código e cruzar os dedos" e coloca você no nível de quem projeta queries seguras para entrevistas e produção.
+- **Fim do "digitar e cruzar os dedos" `[🎧 00:56]`:** dominar como o motor realmente pensa é o atalho para **deixar de apagar incêndio de performance em produção** `[🎧 01:07]`.
+- **SQL é uma linguagem declarativa `[🎧 01:13]`:** nós pedimos o resultado final desejado, mas não ditamos o passo a passo de como chegar lá. Por isso, quando um relatório vem errado ou demora uma eternidade, precisamos olhar a verdadeira lista de tarefas da cozinha: a **Ordem Lógica de Execução**.
 
 ---
 
 ## 1. Ordem Sintática vs. Ordem Lógica de Execução `[🎧 01:34]`
 
-Nós escrevemos `SELECT` no topo da query, mas o `SELECT` fica esperando "num limbo" — como o **título de um livro que a editora só lê depois de revisar todos os capítulos** (`[🎧 02:05]`). O motor processa nesta ordem real:
+Escrevemos `SELECT` na primeira linha, mas o `SELECT` fica aguardando **"num limbo"** — como o **título de um livro que a editora só lê depois de revisar todos os capítulos** `[🎧 02:05]`. O motor precisa primeiro construir o **universo matemático** sobre o qual vai trabalhar `[🎧 02:12]`:
+
+1. **`FROM` e `JOIN` `[🎧 02:18]`:** carrega as tabelas e monta o produto cartesiano / relacionamentos iniciais.
+2. **`WHERE` `[🎧 02:31]`:** filtra as linhas brutas uma a uma sobre essa fundação.
+3. **`GROUP BY` `[🎧 02:36]`:** consolida as linhas em grupos.
+4. **`HAVING` `[🎧 02:40]`:** filtra os blocos já agregados.
+5. **`SELECT` (e Funções de Janela) `[🎧 02:45]`:** só agora o motor avalia expressões, aliases e `OVER()`, seguido por `ORDER BY` e `TOP`/`OFFSET`.
 
 ![Ordem Lógica de Execução do SQL e comparação visual entre GROUP BY e Funções de Janela OVER()](./img/02-sql-ordem-logica-window.jpg)
 
 ### O Paradoxo Temporal do Alias e do `ROW_NUMBER()` `[🎧 02:49]`
-- Criar `ValorTotal AS total` no **`SELECT` (passo 5)** e tentar filtrar `WHERE total > 1000` no **`WHERE` (passo 2)** quebra a query: no passo 2 esse apelido ainda nem nasceu!
-- O mesmo vale para **`ROW_NUMBER()`**: funções de janela só existem no passo 5 (`SELECT`). Para filtrar `rn = 1`, precisamos encapsular a consulta em uma **CTE** ou subquery para reiniciar a ordem lógica.
+
+A temporalidade define o que é visível para o motor em cada etapa — essa é uma das armadilhas que mais reprovam em testes técnicos `[🎧 03:14]`:
+
+- **Alias no `WHERE` quebra a query `[🎧 02:53]`:** se você cria `ValorTotal AS total` no **`SELECT` (passo 5)** e tenta usar `WHERE total > 1000` no **`WHERE` (passo 2)**, o banco reclama que `total` não existe porque o **"batismo do alias"** só acontece no passo 5 `[🎧 03:09]`.
+- **`ROW_NUMBER()` direto no `WHERE` dá erro imediato `[🎧 03:22]`:** funções de janela operam sobre o conjunto já filtrado e agrupado, então só são calculadas na fase do `SELECT`. Para filtrar `rn = 1`, precisamos encapsular o cálculo em uma **CTE** ou subconsulta para **forçar a ordem de execução a reiniciar** `[🎧 03:39]`.
 
 ---
 
-## 2. A "Armadilha Invisível" do `LEFT JOIN` `[🎧 03:49]`
+## 2. A "Armadilha Invisível" do `LEFT JOIN` `[🎧 04:04]`
 
-O erro mais traiçoeiro em relatórios corporativos acontece quando você busca **todos os clientes** (`LEFT JOIN Pedidos`) e coloca `WHERE p.Status = 'PAGO'`:
+Se o passo 2 (`WHERE`) atua de forma tão agressiva logo após o passo 1 (`FROM`/`JOIN`), um filtro mal posicionado pode **destruir os relacionamentos recém-montados** — gerando **relatórios financeiros corrompidos de forma silenciosa**, sem exibir nenhum erro na tela `[🎧 04:11]`!
 
 ![Guia Visual de JOINs em SQL Server: INNER JOIN, LEFT JOIN, Anti-Join e pegadinha WHERE vs ON](./img/01-sql-joins-visual.jpg)
 
-Para clientes sem pedido, `p.Status` chega no `WHERE` como `NULL`. Como `NULL = 'PAGO'` resulta em *UNKNOWN* (falso), o motor elimina esses clientes silenciosamente e transforma seu `LEFT JOIN` em um `INNER JOIN` **sem exibir nenhum erro na tela**!
+### O que acontece nos bastidores `[🎧 04:46]`
+
+Suponha que você queira listar **todos os clientes** (tenham pedido ou não), mostrando apenas os pedidos com `Status = 'PAGO'`:
+
+1. No **passo 1 (`LEFT JOIN`)**, o motor traz o cliente sem pedido e **injeta `NULL`** na coluna `p.Status` `[🎧 05:00]`.
+2. Se você colocou `WHERE p.Status = 'PAGO'`, no **passo 2** o banco pergunta: *"`NULL` é igual a `'PAGO'`?"* `[🎧 05:05]`.
+3. O resultado é **`UNKNOWN` (desconhecido)** — a linha inteira é **exterminada** do resultado final `[🎧 05:11]`! Seu `LEFT JOIN` virou silenciosamente um **`INNER JOIN`** e clientes inteiros evaporaram sem nenhum alerta `[🎧 05:18]`.
 
 ```sql
--- ✅ CORRETO: filtre a tabela direita dentro da cláusula ON!
+-- ❌ ARMADILHA INVISÍVEL: o WHERE descarta os NULLs e transforma LEFT JOIN em INNER JOIN
+SELECT c.ClienteId, c.Nome, COUNT(p.PedidoId) AS QtdPagos
+FROM Clientes c
+LEFT JOIN Pedidos p ON p.ClienteId = c.ClienteId
+WHERE p.Status = 'PAGO'
+GROUP BY c.ClienteId, c.Nome;
+
+-- ✅ SOLUÇÃO ESTRUTURAL: filtre a tabela direita dentro da cláusula ON! [🎧 05:27]
 SELECT c.ClienteId, c.Nome, COUNT(p.PedidoId) AS QtdPagos
 FROM Clientes c
 LEFT JOIN Pedidos p
@@ -46,17 +69,24 @@ GROUP BY c.ClienteId, c.Nome;
 
 ## 3. Anti-Joins e a "Armadilha Mortal" do `NOT IN` `[🎧 05:38]`
 
-Na **Lógica de Três Valores** (*Three-Valued Logic*: `TRUE`, `FALSE`, `UNKNOWN`), perguntar `ClienteId NOT IN (1, 2, NULL)` equivale a:
-`ClienteId <> 1 AND ClienteId <> 2 AND ClienteId <> NULL`.
+Quando queremos encontrar quem **não tem registro** na outra tabela (*Anti-Join*), usar `NOT IN (SELECT ...)` é uma **armadilha mortal** `[🎧 05:50]` por causa da **Lógica de Três Valores** (*Three-Valued Logic*: `TRUE`, `FALSE`, `UNKNOWN`) `[🎧 06:04]`.
 
-Como `ClienteId <> NULL` é `UNKNOWN`, toda a cadeia `AND` colapsa para `UNKNOWN` e a consulta inteira retorna **zero linhas**!
+Veja como o SQL Server expande `ClienteId NOT IN (1, 2, NULL)` `[🎧 06:08]`:
+
+```text
+ClienteId <> 1  AND  ClienteId <> 2  AND  ClienteId <> NULL (UNKNOWN)
+```
+
+Como toda a cadeia está conectada por `AND`, **um único `NULL` dentro da subquery colapsa a corrente inteira para `UNKNOWN`** `[🎧 06:23]`! A consulta está sintaticamente perfeita, não mostra erro, mas **aniquila a operação e retorna 0 linhas** `[🎧 06:37]`.
 
 ```sql
--- ✅ SEGUROS CONTRA NULL: NOT EXISTS ou LEFT JOIN + IS NULL
+-- ✅ RECOMENDAÇÃO SEGURA CONTRA NULL: NOT EXISTS (ou LEFT JOIN + IS NULL) [🎧 06:46]
 SELECT c.ClienteId, c.Nome
 FROM Clientes c
 WHERE NOT EXISTS (
-    SELECT 1 FROM Pedidos p WHERE p.ClienteId = c.ClienteId
+    SELECT 1
+    FROM Pedidos p
+    WHERE p.ClienteId = c.ClienteId
 );
 ```
 
@@ -64,26 +94,36 @@ WHERE NOT EXISTS (
 
 ## 4. A Miragem das CTEs (`WITH`), `#TempTable` e o Perigo das `@Variaveis` `[🎧 06:58]`
 
-### CTE (`WITH`): Miragem no Deserto `[🎧 07:23]`
-A CTE parece uma tabela sólida no script, mas para o otimizador do SQL Server ela é apenas uma expressão expandida **inline** (como uma view temporária válida só para a instrução seguinte).
-- Se você referenciar a mesma CTE pesada **3 vezes** na mesma query, o SQL Server injeta e **recalcula o código 3 vezes**, triturando a CPU!
-- Quando precisar reutilizar um resultado intermediário grande ou criar índice próprio, grave em uma **Tabela Temporária (`#TempTable`)** no `TempDB`.
+### CTE (`WITH`): Miragem no Deserto `[🎧 07:05]`
+
+Visualmente, CTEs são excelentes para quebrar monólitos gigantes de código em blocos elegantes e legíveis `[🎧 07:10]`. O mito perigoso é achar que a CTE cria uma tabela real na memória `[🎧 07:18]`:
+
+- Para o otimizador do SQL Server, a CTE é uma **miragem no deserto** `[🎧 07:24]` — uma **expansão inline** `[🎧 07:40]`. Toda vez que a query aponta para ela, o motor recria o cálculo do zero.
+- Se você referenciar uma CTE pesada **3 vezes** na mesma consulta, o SQL Server injeta o código dela **3 vezes na árvore de execução**, triturando a CPU `[🎧 07:45]`.
+- **Quando trocar para `#TempTable` `[🎧 08:00]`:** gravar o resultado intermediário fisicamente no disco do `TempDB` compensa muito — você **salva a CPU** `[🎧 08:17]`, pode criar índices próprios e o otimizador conta com **estatísticas e histogramas precisos** `[🎧 08:38]`.
 
 ### O Perigo das Variáveis de Tabela (`@Tabela`) `[🎧 08:19]`
-Esqueça o mito de que `@tabela` "vive só na RAM e é sempre mais rápida":
-- Variáveis de tabela historicamente **não mantêm estatísticas/histogramas** de distribuição — o otimizador chuta que ela tem **1 única linha**!
-- Se você despejar **1 milhão de registros** dentro dela, o motor aloca uma fração mínima de memória e o excesso transborda violentamente para o disco (**`TempDB Spill`**).
+
+Esqueça o mito de que `@tabela` *"vive só na RAM e é sempre mais rápida"* — esse mito já derrubou muitos sistemas críticos `[🎧 08:27]`:
+
+- O calcanhar de Aquiles da `@tabela` é a **ausência de estatísticas detalhadas** `[🎧 08:32]`. Historicamente, o motor olha para ela e **estima apenas 1 única linha** `[🎧 08:42]`!
+- Se você despejar **1 milhão de registros** dentro dela, o motor gera um plano pensado para 1 linha e aloca uma **mixaria de RAM** `[🎧 08:52]`. Na execução real, tudo transborda violentamente para o disco (**`TempDB Spill`**), destruindo o tempo de resposta da aplicação `[🎧 09:03]`.
+
+![Comparação entre CTE (expansão inline), #TempTable (estatísticas reais) e @VariavelTabela (TempDB Spill), mais RANGE vs. ROWS (Window Spool em disco)](./img/01-sql-cte-temp-var-window.jpg)
 
 ---
 
 ## 5. Funções de Janela (`OVER`), Medalhas e o "Assassino de Discos" `[🎧 09:13]`
 
-Funções de janela analisam os dados **sem colapsar as linhas** (ao contrário do `GROUP BY`).
+Funções de janela (`OVER()`) mudaram o jogo da análise de dados: permitem calcular agregações pesadas **sem perder a individualidade de cada linha** (ao contrário do `GROUP BY`, que esmaga linhas em grupos) `[🎧 09:28]`.
 
 ### Rankings diante de empates `[500, 500, 300]` — Analogia das Medalhas `[🎧 09:37]`
-- **`ROW_NUMBER()`** → `1, 2, 3` (sequencial único; padrão nº 1 em entrevistas para deduplicação e pegar o último pedido do cliente).
-- **`RANK()`** → `1, 1, 3` (*"a medalha de prata não existe porque tivemos dois ouros"*).
-- **`DENSE_RANK()`** → `1, 1, 2` (empata sem pular a numeração seguinte).
+
+| Função | Resultado para `[500, 500, 300]` | Comportamento destacado no Podcast |
+| :--- | :---: | :--- |
+| **`ROW_NUMBER()`** | `1, 2, 3` | Não perdoa empates (atribuição única); **padrão nº 1 em entrevistas** para pegar último pedido do cliente ou deduplicar dados `[🎧 09:45]` |
+| **`RANK()`** | `1, 1, 3` | Aceita o empate, mas pune o salto lógico: *"a medalha de prata não existe porque tivemos dois ouros"* `[🎧 10:02]` |
+| **`DENSE_RANK()`** | `1, 1, 2` | Mantém o empate no topo e entrega posição `2` ao próximo, garantindo continuidade `[🎧 10:17]` |
 
 ```sql
 WITH Ultimos AS (
@@ -99,11 +139,15 @@ FROM Ultimos
 WHERE rn = 1;
 ```
 
-### "O Assassino de Discos" em *Running Totals*: `ROWS` vs. `RANGE` `[🎧 10:25]`
-Ao calcular somas acumuladas com `SUM(ValorTotal) OVER (ORDER BY DataPedido)`, se você omitir o frame, o SQL Server aplica o padrão ANSI **`RANGE`**, que precisa fazer leituras antecipadas para empatar valores iguais — gerando um operador **`Window Spool`** gravado diretamente no disco!
+### "O Assassino de Discos" em *Running Totals*: `RANGE` vs. `ROWS` `[🎧 10:25]`
+
+Ao calcular somas acumuladas (*Running Totals*) com `SUM(ValorTotal) OVER (ORDER BY DataPedido)`, se você **omitir** a cláusula de frame:
+
+- O SQL Server assume o padrão ANSI **`RANGE`** `[🎧 10:48]`, que exige que valores empatados no critério de ordenação exibam o mesmo total acumulado.
+- Para cumprir isso, o motor não pode simplesmente ir somando linha a linha — ele faz **leituras antecipadas** das próximas linhas `[🎧 11:02]`, abandona a memória rápida e cria um **`Window Spool` gravado diretamente no disco rígido** `[🎧 11:17]` — martelando o disco sem nenhum erro na tela!
 
 ```sql
--- ✅ DICA DE OURO: especifique ROWS explicitamente para evitar Window Spool em disco!
+-- ✅ DICA DE OURO: declare ROWS explicitamente para somar em memória sem Window Spool! [🎧 10:37]
 SELECT PedidoId, DataPedido, ValorTotal,
        SUM(ValorTotal) OVER (
            ORDER BY DataPedido ASC, PedidoId ASC
@@ -115,28 +159,35 @@ WHERE ClienteId = 1 AND Status = 'PAGO';
 
 ---
 
-## 6. O "Fantasma" do `NULL`: `ISNULL`, `COALESCE`, `AVG` e `NULLIF` `[🎧 11:31]`
+## 6. O "Fantasma" do `NULL`: `ISNULL`, `COALESCE`, `AVG`, `NULLIF` e `UNION` `[🎧 11:31]`
 
-- **Aritmética destrutiva (`[🎧 11:53]`):** `3200 - NULL = NULL` (*"o desconhecido engole a certeza"*).
-- **`ISNULL` vs. `COALESCE` — Analogia do Sapato e os Dedos do Pé (`[🎧 12:24]`):**
-  - **`ISNULL(a, b)`** (T-SQL, 2 argumentos): herda o tipo/tamanho **exclusivamente do 1º argumento**. Se a coluna tiver `VARCHAR(3)` e o substituto tiver **10 caracteres**, o motor arranca silenciosamente os 7 caracteres finais (*"calçar um sapato cortando fora os próprios dedos do pé"*).
-  - **`COALESCE(a, b, ...)`** (ANSI, N argumentos): segue precedência de tipos e não trunca, mas vira **`CASE WHEN`** internamente — se você passar uma subquery dentro dele, ela pode ser executada **2 vezes**!
-- **Agregações ignoram `NULL` (`[🎧 13:26]`):** para `[100, NULL, 200, NULL]`, a soma é `300` dividida por `2` → **`AVG = 150`** (e não `75`!). Se quiser tratar nulo como zero na média, use `AVG(ISNULL(Desconto, 0))`.
-- **`NULLIF` contra Divisão por Zero (`[🎧 13:55]`):** `Valor / NULLIF(Divisor, 0)` transforma `0` em `NULL` e evita erro fatal que abortaria o processamento.
+Na lógica de três valores, `NULL` é a **falta completa de conhecimento** — nunca `0` nem string vazia `[🎧 11:44]`. Na **aritmética destrutiva**, *"o desconhecido engole a certeza"*: `3200 - NULL = NULL` `[🎧 11:53]`.
 
----
+![Armadilhas de consultas SQL Server: NOT IN com NULL, ISNULL vs. COALESCE, AVG ignorando NULL, NULLIF contra divisão por zero e UNION vs. UNION ALL](./img/01-sql-null-isnull-coalesce-union.jpg)
 
-## 7. `UNION` vs. `UNION ALL` `[🎧 14:19]`
+### `ISNULL` vs. `COALESCE` — A Analogia do Sapato `[🎧 12:05]`
 
-- **`UNION`** remove duplicatas rodando uma ordenação gigante (`Sort`) ou `Hash Match` pesado em memória/CPU.
-- **`UNION ALL`** apenas empilha os blocos sem inspecionar. **Regra de ouro:** padronize `UNION ALL` e só use `UNION` quando a deduplicação for realmente obrigatória.
+- **`ISNULL(a, b)` `[🎧 12:14]`:** exclusivo do SQL Server (T-SQL), aceita apenas **2 argumentos** e **herda a tipagem puramente do 1º argumento**. Se a coluna for `VARCHAR(3)` e o substituto tiver **10 caracteres**, o motor arranca silenciosamente as 7 letras finais — mutila o dado sem aviso, como *"calçar um sapato cortando fora os próprios dedos do pé"* `[🎧 12:54]`.
+- **`COALESCE(a, b, ...)` `[🎧 12:18]` `[🎧 13:02]`:** padrão ANSI, aceita vários argumentos e segue hierarquia rigorosa de tipos sem truncar. **Pegadinha:** por baixo dos panos vira **`CASE WHEN`**, podendo executar uma subquery interna **2 vezes** (uma para checar se é `NULL` e outra para retornar o valor) `[🎧 13:10]`.
+
+### `AVG` com `NULL` e `NULLIF` contra Divisão por Zero `[🎧 13:26]`
+
+- **Agregações ignoram `NULL`:** para `[100, NULL, 200, NULL]`, a soma é `300` dividida por **2 registros válidos** → **`AVG = 150`** (e não `75`!). É a mesma lógica da diferença entre `COUNT(*)` e `COUNT(coluna)` `[🎧 13:46]` — detalhe que muda completamente um dashboard gerencial. Para tratar nulo como zero na média, use `AVG(ISNULL(Desconto, 0))`.
+- **`NULLIF` contra Divisão por Zero `[🎧 13:55]`:** envelopar o divisor em `Valor / NULLIF(Divisor, 0)` converte `0` em `NULL`; como matemática com `NULL` retorna `NULL`, a query devolve `NULL` de forma limpa em vez de abortar todo o processamento com erro fatal `[🎧 14:11]`.
+
+### `UNION` vs. `UNION ALL` `[🎧 14:19]`
+
+- **`UNION`:** carrega embutida uma limpeza caríssima de duplicatas — o plano de execução injeta um **`Sort` gigante** ou **`Hash Match` pesado** na memória/CPU só para garantir linhas únicas `[🎧 14:30]`.
+- **`UNION ALL`:** apenas anexa os blocos um embaixo do outro sem inspecionar nada `[🎧 14:54]`. **Regra de ouro `[🎧 14:51]`:** padronize sempre `UNION ALL` e só use `UNION` quando remover duplicatas for exigência inegociável do negócio.
 
 ---
 
 ## Encerramento & O Paradoxo Final do Episódio `[🎧 15:05]`
 
-> **Paradoxo deixado pelos apresentadores `[🎧 15:35]`:** *"Se na lógica de três valores um `NULL` nunca é igual a outro `NULL`, por que o `GROUP BY` (Passo 3) varre todos os registros `NULL` e os junta em um único balde?"*
+A verdadeira especialização não é decorar sintaxe de manual — é ter **discernimento** para desenhar soluções com intenção, entendendo o hardware subjacente `[🎧 15:13]`.
+
+> **Paradoxo deixado pelos apresentadores `[🎧 15:35]`:** *"Se na lógica de três valores um `NULL` nunca é matematicamente igual a outro `NULL`, por que o `GROUP BY` (Passo 3) varre silenciosamente todos os registros `NULL` da tabela e agrupa todos eles num único e mesmo balde?"* `[🎧 16:00]`
 >
-> **Resposta técnica para brilhar na entrevista:** O padrão ANSI SQL define propositalmente duas semânticas diferentes: para **comparação (`=` no `WHERE`/`JOIN`)**, `NULL = NULL` é `UNKNOWN`; já para **agrupamento/distinção (`GROUP BY`, `DISTINCT`, `UNION`, `PARTITION BY`)**, o SQL aplica a regra *"not distinct from"* — tratando todos os `NULL`s como pertencentes à mesma categoria ("valor ausente") para que você consiga quantificar quantos registros estão sem preenchimento!
+> **Resposta técnica para brilhar na entrevista:** O padrão ANSI SQL define propositalmente duas semânticas distintas: para **comparação (`=` no `WHERE`/`JOIN`)**, `NULL = NULL` resulta em `UNKNOWN`; já para **agrupamento e distinção (`GROUP BY`, `DISTINCT`, `UNION`, `PARTITION BY`)**, o SQL aplica a regra *"not distinct from"* — tratando todos os `NULL`s como pertencentes à mesma categoria ("valor ausente") para que você consiga quantificar quantos registros estão sem preenchimento!
 
 **Próximo passo:** pratique os desafios **1 a 7** e **9 a 11** na **Trilha 2 (Entrevista)** do **Lab SQL Server**!
