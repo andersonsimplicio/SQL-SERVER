@@ -4,15 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Simulado Técnico — SQL Server & Integração via API</title>
-  <link rel="stylesheet" href="/static/styles.css?v=6" />
+  <link rel="stylesheet" href="/static/styles.css?v=8" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <div class="logo-mark">SQL</div>
       <div>
-        <h1>Simulado Técnico: SQL Server & API</h1>
-        <p class="subtitle">Emulador SQLite T-SQL + Plano de Execução + Mock API Real</p>
+        <h1>Simulado Técnico: SQL Server 2022 & API</h1>
+        <p class="subtitle" id="env-subtitle">SQL Server 2022 Real + Plano de Execução XML + Mock API Real</p>
       </div>
     </div>
     <nav class="nav-tabs" aria-label="Navegação principal">
@@ -179,17 +179,18 @@
                 <button id="btn-sql-solution" class="btn small ghost hidden">Ver Gabarito</button>
               </div>
             </div>
-            <h2 id="sql-ch-title">Console SQL Server (Emulador SQLite)</h2>
+            <h2 id="sql-ch-title">Console SQL Server 2022 Real</h2>
             <p id="sql-ch-desc">
-              Execute consultas reais (`SELECT`, CTE `WITH`, `ROW_NUMBER() OVER`, `ISNULL`, `COALESCE`, `TOP N`)
-              e inspecione o <strong>Plano de Execução</strong> e alertas de <strong>SARGability</strong>.
+              Execute T-SQL real no <strong>Microsoft SQL Server 2022</strong> (`SELECT`, `WITH`, `CREATE TABLE/INDEX/VIEW/PROCEDURE/TRIGGER`,
+              constraints `CHECK`/`FK`, `DECLARE @var`, `BEGIN TRAN`/`ROLLBACK`, `GRANT`/`DENY`) e inspecione o
+              <strong>Plano de Execução XML real</strong> e alertas de <strong>SARGability</strong>.
             </p>
             <div id="sql-ch-hint-box" class="callout info hidden"></div>
           </div>
 
           <div class="card editor-card">
             <div class="editor-header">
-              <span>Editor T-SQL <span class="muted">(Ctrl+Enter para executar)</span></span>
+              <span>Editor T-SQL <span class="muted">(Ctrl+Enter ou F5 • executa a seleção ou vários comandos • aceita <code>--</code> e <code>/* */</code>)</span></span>
               <div class="editor-actions">
                 <button id="btn-sql-run" class="btn secondary">Executar Query</button>
                 <button id="btn-sql-check" class="btn primary hidden">Validar Desafio</button>
@@ -215,7 +216,7 @@
             <div class="card">
               <h3>Plano de Execução & SARGability</h3>
               <div id="sql-plan-view">
-                <p class="muted">O plano de execução (`EXPLAIN QUERY PLAN` mapeado para SQL Server) aparecerá aqui.</p>
+                <p class="muted">O plano de execução real do SQL Server 2022 (`SET SHOWPLAN_XML ON`) aparecerá aqui.</p>
               </div>
               <div id="sql-findings-view" class="findings-stack"></div>
             </div>
@@ -317,7 +318,7 @@
 
           <div class="card editor-card">
             <div class="editor-header">
-              <span>Editor T-SQL do Zero <span class="muted">(Ctrl+Enter para executar • sem pré-preenchimento)</span></span>
+              <span>Editor T-SQL do Zero <span class="muted">(Ctrl+Enter ou F5 • executa seleção ou vários comandos • <code>--</code> e <code>/* */</code>)</span></span>
               <div class="editor-actions">
                 <button id="btn-arena-clear" class="btn small ghost" type="button">Limpar</button>
                 <button id="btn-arena-run" class="btn secondary" type="button">Executar Query</button>
@@ -344,7 +345,7 @@
             <div class="card">
               <h3>Plano de Execução & SARGability</h3>
               <div id="arena-plan-view">
-                <p class="muted">O plano de execução (`EXPLAIN QUERY PLAN` mapeado para SQL Server) aparecerá aqui.</p>
+                <p class="muted">O plano de execução real do SQL Server 2022 (`SET SHOWPLAN_XML ON`) aparecerá aqui.</p>
               </div>
               <div id="arena-findings-view" class="findings-stack"></div>
             </div>
@@ -526,6 +527,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=6"></script>
+  <script src="/static/app.js?v=8"></script>
 </body>
 </html>

@@ -530,14 +530,18 @@ function renderSchemaTreeInto(schema, labelId, treeId) {
   const labelEl = document.getElementById(labelId);
   const treeEl = document.getElementById(treeId);
   if (!labelEl || !treeEl) return;
-  labelEl.textContent = schema.engine;
-  treeEl.innerHTML = schema.tables
+  labelEl.textContent = schema.database ? `${schema.engine} • DB: ${schema.database}` : schema.engine;
+  const tablesHtml = (schema.tables || [])
     .map((t) => {
       const cols = t.columns
         .map((c) => `<li>${esc(c.name)} <span class="muted">${esc(c.type)}${c.pk ? " PK" : ""}${c.notnull ? "" : " NULL"}</span></li>`)
         .join("");
       const idxs = t.indexes
-        .map((ix) => `<div class="schema-idx">IDX ${esc(ix.name)} (${esc(ix.columns.join(", "))})</div>`)
+        .map((ix) => {
+          const inc = ix.included && ix.included.length ? ` INCLUDE (${ix.included.join(", ")})` : "";
+          const kind = ix.type ? `[${ix.type}] ` : "";
+          return `<div class="schema-idx">${esc(kind)}${esc(ix.name)} (${esc(ix.columns.join(", "))})${esc(inc)}</div>`;
+        })
         .join("");
       return `
         <details class="schema-table">
@@ -547,6 +551,18 @@ function renderSchemaTreeInto(schema, labelId, treeId) {
         </details>`;
     })
     .join("");
+
+  const objs = schema.objects || [];
+  const objsHtml = objs.length
+    ? `<details class="schema-table" open>
+        <summary>Objetos Programáveis <span class="muted">(${objs.length})</span></summary>
+        <ul class="schema-cols">
+          ${objs.map((o) => `<li>${esc(o.name)} <span class="muted">${esc(o.type)}</span></li>`).join("")}
+        </ul>
+      </details>`
+    : "";
+
+  treeEl.innerHTML = tablesHtml + objsHtml;
 }
 
 async function loadSqlSchema() {
@@ -595,58 +611,82 @@ function renderSqlChallengesList() {
 function selectSqlChallenge(ch) {
   state.activeSqlChallenge = ch;
   document.getElementById("sql-ch-cat").textContent = ch ? ch.category : "Modo Livre";
-  document.getElementById("sql-ch-diff").textContent = ch ? ch.difficulty : "Emulador T-SQL";
-  document.getElementById("sql-ch-title").textContent = ch ? ch.title : "Console SQL Server Livre";
+  document.getElementById("sql-ch-diff").textContent = ch ? ch.difficulty : "SQL Server 2022 Real";
+  document.getElementById("sql-ch-title").textContent = ch ? ch.title : "Console SQL Server 2022 Livre";
   document.getElementById("sql-ch-desc").innerHTML = ch
     ? fmtInline(ch.description)
-    : "Execute qualquer consulta T-SQL (`SELECT`, `WITH`, `ROW_NUMBER() OVER`, `ISNULL`, `TOP N`) no banco real SQLite.";
-  document.getElementById("sql-editor").value = ch ? ch.starter_sql : "SELECT TOP 5 PedidoId, ClienteId, DataPedido, ValorTotal\nFROM Pedidos\nWHERE DataPedido >= '2026-01-01' AND DataPedido < '2027-01-01'\nORDER BY ValorTotal DESC;";
+    : "SQL Server 2022 real: execute um ou vários lotes T-SQL com `GO` e `;` (`SELECT`, `CREATE TABLE/INDEX/VIEW/PROCEDURE/TRIGGER`, constraints `CHECK`/`FK`, `DECLARE @var`, `BEGIN TRAN`/`ROLLBACK`, `#TempTable`, `SET STATISTICS IO ON`, `GRANT`/`DENY`, comentários `--` e `/* */`). Use **Resetar DB** para restaurar `SimuladoLab`.";
+  document.getElementById("sql-editor").value = ch ? ch.starter_sql : "/* Teste livre: selecione um trecho ou execute vários comandos (Ctrl+Enter ou F5) */\nSELECT TOP 5 PedidoId, ClienteId, DataPedido, ValorTotal\nFROM Pedidos\nWHERE DataPedido >= '2026-01-01' AND DataPedido < '2027-01-01'\nORDER BY ValorTotal DESC;";
 
   document.getElementById("btn-sql-hint").classList.toggle("hidden", !ch);
   document.getElementById("btn-sql-solution").classList.toggle("hidden", !ch);
   document.getElementById("btn-sql-check").classList.toggle("hidden", !ch);
   document.getElementById("sql-ch-hint-box").classList.add("hidden");
   document.getElementById("sql-feedback").classList.add("hidden");
+  syncRunButtonLabel("sql-editor", "btn-sql-run");
   renderSqlChallengesList();
 }
 
-function renderSqlExecutionInto(res, ids) {
-  const tableDiv = document.getElementById(ids.table);
-  const planDiv = document.getElementById(ids.plan);
-  const findingsDiv = document.getElementById(ids.findings);
-  const compatDiv = document.getElementById(ids.compat);
-  const meta = document.getElementById(ids.meta);
+function getEditorSqlToExecute(editorId) {
+  const el = document.getElementById(editorId);
+  if (!el) return { sql: "", isSelection: false };
+  const start = el.selectionStart;
+  const end = el.selectionEnd;
+  if (typeof start === "number" && typeof end === "number" && end > start) {
+    const selected = el.value.slice(start, end);
+    if (selected.trim()) {
+      return { sql: selected, isSelection: true };
+    }
+  }
+  return { sql: el.value, isSelection: false };
+}
 
-  compatDiv.innerHTML = (res.compat_notes || [])
-    .map((n) => `<div class="callout info small-text" style="margin:0 0 10px">${fmtInline(n)}</div>`)
+function syncRunButtonLabel(editorId, buttonId) {
+  const btn = document.getElementById(buttonId);
+  if (!btn) return;
+  const { isSelection } = getEditorSqlToExecute(editorId);
+  btn.textContent = isSelection ? "Executar Seleção" : "Executar Query";
+}
+
+function renderResultTableHtml(columns, rows, emptyText) {
+  if (!rows || rows.length === 0) {
+    return `<p class="muted" style="margin:6px 0">${esc(emptyText || "Consulta executada com sucesso, mas retornou 0 linhas.")}</p>`;
+  }
+  const thead = columns.map((c) => `<th>${esc(c)}</th>`).join("");
+  const tbody = rows
+    .map(
+      (r) =>
+        `<tr>${r
+          .map((cell) => (cell === null ? `<td class="null-cell">NULL</td>` : `<td>${esc(cell)}</td>`))
+          .join("")}</tr>`
+    )
     .join("");
+  return `<table><thead><tr>${thead}</tr></thead><tbody>${tbody}</tbody></table>`;
+}
 
-  if (!res.ok) {
-    meta.textContent = "Erro";
-    tableDiv.innerHTML = `<div class="callout error">${esc(res.error)}</div>`;
-    planDiv.innerHTML = `<p class="muted">Corrija a consulta para gerar o plano de execução.</p>`;
-    findingsDiv.innerHTML = "";
-    return;
+function formatStmtPreview(sql) {
+  const singleLine = String(sql || "").replace(/\s+/g, " ").trim();
+  return singleLine.length > 90 ? `${singleLine.slice(0, 87)}...` : singleLine;
+}
+
+function renderSingleResultContent(item) {
+  if (item.kind === "query") {
+    const truncNote = item.truncated
+      ? `<p class="muted small-text" style="margin:6px 0 0">Exibindo as primeiras ${item.row_count} linhas (limite do laboratório).</p>`
+      : "";
+    return renderResultTableHtml(item.columns, item.rows) + truncNote;
   }
-
-  meta.textContent = `${res.row_count} linha(s) em ${res.elapsed_ms} ms`;
-
-  if (res.rows.length === 0) {
-    tableDiv.innerHTML = `<p class="muted">Consulta executada com sucesso, mas retornou 0 linhas.</p>`;
-  } else {
-    const thead = res.columns.map((c) => `<th>${esc(c)}</th>`).join("");
-    const tbody = res.rows
-      .map(
-        (r) =>
-          `<tr>${r
-            .map((cell) => (cell === null ? `<td class="null-cell">NULL</td>` : `<td>${esc(cell)}</td>`))
-            .join("")}</tr>`
-      )
-      .join("");
-    tableDiv.innerHTML = `<table><thead><tr>${thead}</tr></thead><tbody>${tbody}</tbody></table>`;
+  if (item.kind === "message") {
+    return `<div class="callout info small-text" style="margin:4px 0">${esc(item.message)}</div>`;
   }
+  if (item.kind === "directive") {
+    return `<div class="callout info small-text" style="margin:4px 0">${fmtInline(item.message)}</div>`;
+  }
+  return `<div class="callout success small-text" style="margin:4px 0">${fmtInline(item.message || "Comando executado com sucesso.")}</div>`;
+}
 
-  planDiv.innerHTML = (res.execution_plan || [])
+function renderPlanNodesHtml(planList) {
+  return (planList || [])
     .map(
       (p) => `
       <div class="plan-node ${esc(p.severity)}">
@@ -655,8 +695,10 @@ function renderSqlExecutionInto(res, ids) {
       </div>`
     )
     .join("");
+}
 
-  findingsDiv.innerHTML = (res.findings || [])
+function renderFindingsHtml(findingsList) {
+  return (findingsList || [])
     .map(
       (f) => `
       <div class="callout ${esc(f.level)} small-text">
@@ -666,21 +708,130 @@ function renderSqlExecutionInto(res, ids) {
     .join("");
 }
 
-function renderSqlExecution(res) {
+function renderSqlExecutionInto(res, ids, opts = {}) {
+  const tableDiv = document.getElementById(ids.table);
+  const planDiv = document.getElementById(ids.plan);
+  const findingsDiv = document.getElementById(ids.findings);
+  const compatDiv = document.getElementById(ids.compat);
+  const meta = document.getElementById(ids.meta);
+  const selPrefix = opts.isSelection ? "Trecho selecionado • " : "";
+
+  compatDiv.innerHTML = (res.compat_notes || [])
+    .map((n) => `<div class="callout info small-text" style="margin:0 0 10px">${fmtInline(n)}</div>`)
+    .join("");
+
+  if (!res.ok) {
+    meta.textContent = `${selPrefix}Erro`;
+    const prevResults = Array.isArray(res.results) ? res.results : [];
+    const prevHtml = prevResults.length
+      ? prevResults
+          .map(
+            (item) => `
+            <div class="sql-result-block">
+              <div class="sql-result-block-header">
+                <span class="badge subtle">Comando ${item.index}</span>
+                <code class="sql-stmt-preview">${esc(formatStmtPreview(item.sql))}</code>
+                <span class="muted small-text">${item.elapsed_ms} ms</span>
+              </div>
+              ${renderSingleResultContent(item)}
+            </div>`
+          )
+          .join("")
+      : "";
+    tableDiv.innerHTML = `<div class="callout error" style="margin-top:0">${fmtInline(res.error)}</div>${prevHtml}`;
+    planDiv.innerHTML = `<p class="muted">Corrija a consulta para gerar o plano de execução.</p>`;
+    findingsDiv.innerHTML = "";
+    return;
+  }
+
+  const results = Array.isArray(res.results) && res.results.length > 0 ? res.results : null;
+
+  if (!results || results.length === 1) {
+    const item = results ? results[0] : null;
+    if (!item || item.kind === "query") {
+      meta.textContent = `${selPrefix}${res.row_count} linha(s) em ${res.elapsed_ms} ms`;
+      tableDiv.innerHTML = renderResultTableHtml(res.columns, res.rows);
+    } else {
+      const suffix = item.kind === "dml" ? `${item.rows_affected} linha(s) afetada(s)` : "Concluído";
+      meta.textContent = `${selPrefix}${suffix} em ${res.elapsed_ms} ms`;
+      tableDiv.innerHTML = renderSingleResultContent(item);
+    }
+
+    const planList = res.execution_plan || [];
+    if (planList.length > 0) {
+      planDiv.innerHTML = renderPlanNodesHtml(planList);
+    } else {
+      planDiv.innerHTML = `<p class="muted small-text">Sem plano de execução para este tipo de comando.</p>`;
+    }
+    findingsDiv.innerHTML = renderFindingsHtml(res.findings || []);
+  } else {
+    meta.textContent = `${selPrefix}${results.length} comandos em ${res.elapsed_ms} ms`;
+    tableDiv.innerHTML = results
+      .map((item) => {
+        const badgeText =
+          item.kind === "query"
+            ? `${item.row_count} linha(s)`
+            : item.kind === "dml"
+            ? `${item.rows_affected} afetada(s)`
+            : item.kind.toUpperCase();
+        return `
+          <div class="sql-result-block">
+            <div class="sql-result-block-header">
+              <div class="sql-result-block-title">
+                <span class="badge">Comando ${item.index}</span>
+                <code class="sql-stmt-preview">${esc(formatStmtPreview(item.sql))}</code>
+              </div>
+              <span class="muted small-text">${esc(badgeText)} • ${item.elapsed_ms} ms</span>
+            </div>
+            <div class="table-wrap">${renderSingleResultContent(item)}</div>
+          </div>`;
+      })
+      .join("");
+
+    const planBlocks = results
+      .filter((item) => item.execution_plan && item.execution_plan.length > 0)
+      .map(
+        (item) => `
+        <div class="sql-plan-group">
+          <div class="sql-plan-group-title">Comando ${item.index}: <code>${esc(formatStmtPreview(item.sql))}</code></div>
+          ${renderPlanNodesHtml(item.execution_plan)}
+        </div>`
+      )
+      .join("");
+    planDiv.innerHTML = planBlocks || `<p class="muted small-text">Nenhum plano de execução gerado para estes comandos.</p>`;
+
+    const findingBlocks = results
+      .filter((item) => item.findings && item.findings.length > 0)
+      .map(
+        (item) => `
+        <div class="sql-plan-group">
+          <div class="sql-plan-group-title">Dicas — Comando ${item.index}</div>
+          ${renderFindingsHtml(item.findings)}
+        </div>`
+      )
+      .join("");
+    findingsDiv.innerHTML = findingBlocks;
+  }
+}
+
+function renderSqlExecution(res, opts = {}) {
   renderSqlExecutionInto(res, {
     table: "sql-result-table",
     plan: "sql-plan-view",
     findings: "sql-findings-view",
     compat: "sql-compat-notes",
     meta: "sql-meta",
-  });
+  }, opts);
 }
 
 async function runSql() {
-  const sql = document.getElementById("sql-editor").value;
+  const { sql, isSelection } = getEditorSqlToExecute("sql-editor");
   document.getElementById("sql-feedback").classList.add("hidden");
   const res = await apiFetch("/api/sql/execute", { method: "POST", body: JSON.stringify({ sql }) });
-  renderSqlExecution(res);
+  renderSqlExecution(res, { isSelection });
+  if (res.schema_changed) {
+    loadSqlSchema();
+  }
 }
 
 async function checkSql() {
@@ -707,7 +858,9 @@ async function checkSql() {
   }
 }
 
-document.getElementById("btn-sql-run").addEventListener("click", runSql);
+const btnSqlRun = document.getElementById("btn-sql-run");
+btnSqlRun.addEventListener("mousedown", (e) => e.preventDefault());
+btnSqlRun.addEventListener("click", runSql);
 document.getElementById("btn-sql-check").addEventListener("click", checkSql);
 document.getElementById("btn-sql-free").addEventListener("click", () => selectSqlChallenge(null));
 document.getElementById("btn-sql-hint").addEventListener("click", () => {
@@ -719,16 +872,21 @@ document.getElementById("btn-sql-hint").addEventListener("click", () => {
 document.getElementById("btn-sql-solution").addEventListener("click", () => {
   if (!state.activeSqlChallenge) return;
   document.getElementById("sql-editor").value = state.activeSqlChallenge.solution_sql;
+  syncRunButtonLabel("sql-editor", "btn-sql-run");
 });
 document.getElementById("btn-sql-reset").addEventListener("click", async () => {
   await apiFetch("/api/sql/reset", { method: "POST" });
   await loadSqlSchema();
 });
-document.getElementById("sql-editor").addEventListener("keydown", (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+const sqlEditorEl = document.getElementById("sql-editor");
+sqlEditorEl.addEventListener("keydown", (e) => {
+  if (((e.ctrlKey || e.metaKey) && e.key === "Enter") || e.key === "F5") {
     e.preventDefault();
     runSql();
   }
+});
+["select", "keyup", "mouseup", "input"].forEach((ev) => {
+  sqlEditorEl.addEventListener(ev, () => syncRunButtonLabel("sql-editor", "btn-sql-run"));
 });
 
 // ==================== 2B. SQL ARENA (SEM DICAS + CONCEITO RETRÁTIL) ====================
@@ -857,6 +1015,7 @@ function selectArenaChallenge(ch) {
   document.getElementById("arena-editor").value = "";
   document.getElementById("btn-arena-check").classList.toggle("hidden", !ch);
   document.getElementById("arena-feedback").classList.add("hidden");
+  syncRunButtonLabel("arena-editor", "btn-arena-run");
 
   // Aba de conceito começa retraída em cada novo desafio
   renderArenaConceptDrawer();
@@ -864,21 +1023,24 @@ function selectArenaChallenge(ch) {
   renderArenaChallengesList();
 }
 
-function renderArenaExecution(res) {
+function renderArenaExecution(res, opts = {}) {
   renderSqlExecutionInto(res, {
     table: "arena-result-table",
     plan: "arena-plan-view",
     findings: "arena-findings-view",
     compat: "arena-compat-notes",
     meta: "arena-meta",
-  });
+  }, opts);
 }
 
 async function runArenaSql() {
-  const sql = document.getElementById("arena-editor").value;
+  const { sql, isSelection } = getEditorSqlToExecute("arena-editor");
   document.getElementById("arena-feedback").classList.add("hidden");
   const res = await apiFetch("/api/sql/execute", { method: "POST", body: JSON.stringify({ sql }) });
-  renderArenaExecution(res);
+  renderArenaExecution(res, { isSelection });
+  if (res.schema_changed) {
+    loadSqlSchema();
+  }
 }
 
 async function checkArenaSql() {
@@ -909,22 +1071,29 @@ document.getElementById("btn-arena-concept-toggle").addEventListener("click", ()
   const drawer = document.getElementById("arena-concept-drawer");
   setArenaConceptOpen(drawer.classList.contains("collapsed"));
 });
-document.getElementById("btn-arena-run").addEventListener("click", runArenaSql);
+const btnArenaRun = document.getElementById("btn-arena-run");
+btnArenaRun.addEventListener("mousedown", (e) => e.preventDefault());
+btnArenaRun.addEventListener("click", runArenaSql);
 document.getElementById("btn-arena-check").addEventListener("click", checkArenaSql);
 document.getElementById("btn-arena-free").addEventListener("click", () => selectArenaChallenge(null));
 document.getElementById("btn-arena-clear").addEventListener("click", () => {
   document.getElementById("arena-editor").value = "";
+  syncRunButtonLabel("arena-editor", "btn-arena-run");
   document.getElementById("arena-editor").focus();
 });
 document.getElementById("btn-arena-reset").addEventListener("click", async () => {
   await apiFetch("/api/sql/reset", { method: "POST" });
   await loadSqlSchema();
 });
-document.getElementById("arena-editor").addEventListener("keydown", (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+const arenaEditorEl = document.getElementById("arena-editor");
+arenaEditorEl.addEventListener("keydown", (e) => {
+  if (((e.ctrlKey || e.metaKey) && e.key === "Enter") || e.key === "F5") {
     e.preventDefault();
     runArenaSql();
   }
+});
+["select", "keyup", "mouseup", "input"].forEach((ev) => {
+  arenaEditorEl.addEventListener(ev, () => syncRunButtonLabel("arena-editor", "btn-arena-run"));
 });
 
 // ==================== 3. API INTEGRATION LAB ====================
@@ -1197,7 +1366,22 @@ function initCollapsibleSidebars() {
   });
 }
 
+async function loadEnvironmentBanner() {
+  try {
+    const env = await apiFetch("/api/environment");
+    const sub = document.getElementById("env-subtitle");
+    if (sub && env.engine) {
+      const distroTxt = env.distro && env.distro.pretty_name ? ` • ${env.distro.pretty_name}` : "";
+      const rtTxt = env.distro && env.distro.container_engine ? ` (${env.distro.container_engine})` : "";
+      sub.textContent = `${env.engine}${distroTxt}${rtTxt}`;
+    }
+  } catch {
+    // Ignore non-critical banner error
+  }
+}
+
 // Initial load
 initCollapsibleSidebars();
+loadEnvironmentBanner();
 initStudyGuides();
 refreshQuickStats();

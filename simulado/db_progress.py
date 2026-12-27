@@ -1,67 +1,114 @@
-"""SQLite persistence for study progress, quiz history, and completed lab challenges."""
+"""SQL Server 2022 persistence for study progress, quiz history, and completed lab challenges."""
 
 from __future__ import annotations
 
 import datetime as _dt
 import json
-import sqlite3
-from pathlib import Path
 from typing import Any
 
+import pytds
 
-PROGRESS_SCHEMA = """
-CREATE TABLE IF NOT EXISTS quiz_attempts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    mode TEXT NOT NULL,
-    category TEXT NOT NULL,
-    total_questions INTEGER NOT NULL,
-    correct_answers INTEGER NOT NULL,
-    score_pct REAL NOT NULL,
-    duration_sec INTEGER NOT NULL DEFAULT 0,
-    details_json TEXT NOT NULL,
-    created_at TEXT NOT NULL
+from simulado.distro import SqlServerConfig
+
+
+PROGRESS_SCHEMA_SQL = """
+IF OBJECT_ID(N'dbo.quiz_attempts', N'U') IS NULL
+CREATE TABLE dbo.quiz_attempts (
+    id              INT           IDENTITY(1,1) NOT NULL CONSTRAINT PK_quiz_attempts PRIMARY KEY CLUSTERED,
+    mode            NVARCHAR(40)  NOT NULL,
+    category        NVARCHAR(60)  NOT NULL,
+    total_questions INT           NOT NULL,
+    correct_answers INT           NOT NULL,
+    score_pct       FLOAT         NOT NULL,
+    duration_sec    INT           NOT NULL CONSTRAINT DF_quiz_attempts_duration DEFAULT (0),
+    details_json    NVARCHAR(MAX) NOT NULL,
+    created_at      NVARCHAR(32)  NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS sql_challenge_progress (
-    challenge_id TEXT PRIMARY KEY,
-    solved INTEGER NOT NULL DEFAULT 0,
-    attempts INTEGER NOT NULL DEFAULT 0,
-    last_sql TEXT,
-    solved_at TEXT
+IF OBJECT_ID(N'dbo.sql_challenge_progress', N'U') IS NULL
+CREATE TABLE dbo.sql_challenge_progress (
+    challenge_id NVARCHAR(64)  NOT NULL CONSTRAINT PK_sql_challenge_progress PRIMARY KEY CLUSTERED,
+    solved       BIT           NOT NULL CONSTRAINT DF_sql_ch_solved DEFAULT (0),
+    attempts     INT           NOT NULL CONSTRAINT DF_sql_ch_attempts DEFAULT (0),
+    last_sql     NVARCHAR(MAX) NULL,
+    solved_at    NVARCHAR(32)  NULL
 );
 
-CREATE TABLE IF NOT EXISTS api_mission_progress (
-    mission_id TEXT PRIMARY KEY,
-    solved INTEGER NOT NULL DEFAULT 0,
-    attempts INTEGER NOT NULL DEFAULT 0,
-    solved_at TEXT
+IF OBJECT_ID(N'dbo.api_mission_progress', N'U') IS NULL
+CREATE TABLE dbo.api_mission_progress (
+    mission_id NVARCHAR(64) NOT NULL CONSTRAINT PK_api_mission_progress PRIMARY KEY CLUSTERED,
+    solved     BIT          NOT NULL CONSTRAINT DF_api_ms_solved DEFAULT (0),
+    attempts   INT          NOT NULL CONSTRAINT DF_api_ms_attempts DEFAULT (0),
+    solved_at  NVARCHAR(32) NULL
 );
 
-CREATE TABLE IF NOT EXISTS sql_arena_progress (
-    challenge_id TEXT PRIMARY KEY,
-    solved INTEGER NOT NULL DEFAULT 0,
-    attempts INTEGER NOT NULL DEFAULT 0,
-    last_sql TEXT,
-    solved_at TEXT
+IF OBJECT_ID(N'dbo.sql_arena_progress', N'U') IS NULL
+CREATE TABLE dbo.sql_arena_progress (
+    challenge_id NVARCHAR(64)  NOT NULL CONSTRAINT PK_sql_arena_progress PRIMARY KEY CLUSTERED,
+    solved       BIT           NOT NULL CONSTRAINT DF_sql_arena_solved DEFAULT (0),
+    attempts     INT           NOT NULL CONSTRAINT DF_sql_arena_attempts DEFAULT (0),
+    last_sql     NVARCHAR(MAX) NULL,
+    solved_at    NVARCHAR(32)  NULL
 );
 """
 
 
+def _quote_ident(name: str) -> str:
+    return "[" + name.replace("]", "]]") + "]"
+
+
 class ProgressStore:
-    def __init__(self, db_path: str | Path) -> None:
-        self.db_path = Path(db_path)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = self._connect()
+    """Stores quiz attempts and solved challenges inside SQL Server 2022 (`SimuladoProgress`)."""
+
+    def __init__(self, config: SqlServerConfig | None = None, database: str | None = None) -> None:
+        self.config = config or SqlServerConfig.from_env()
+        self.database = database or self.config.progress_db
+        self._ensure_database_and_tables()
+
+    def _connect(self, database: str | None = None, autocommit: bool = False) -> pytds.Connection:
+        return pytds.connect(
+            dsn=self.config.host,
+            port=self.config.port,
+            user=self.config.user,
+            password=self.config.password,
+            database=database or self.database,
+            timeout=15,
+            login_timeout=10,
+            autocommit=autocommit,
+        )
+
+    def _ensure_database_and_tables(self) -> None:
+        qdb = _quote_ident(self.database)
+        conn_master = self._connect(database="master", autocommit=True)
         try:
-            conn.executescript(PROGRESS_SCHEMA)
+            with conn_master.cursor() as cur:
+                cur.execute(f"IF DB_ID(%s) IS NULL CREATE DATABASE {qdb}", (self.database,))
+        finally:
+            conn_master.close()
+
+        conn = self._connect(database=self.database, autocommit=False)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(PROGRESS_SCHEMA_SQL)
             conn.commit()
         finally:
             conn.close()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=5.0)
-        conn.row_factory = sqlite3.Row
-        return conn
+    def drop_database(self) -> None:
+        """Drop this progress database completely (used by isolated test cleanup)."""
+        qdb = _quote_ident(self.database)
+        conn_master = self._connect(database="master", autocommit=True)
+        try:
+            with conn_master.cursor() as cur:
+                cur.execute(
+                    f"IF DB_ID(%s) IS NOT NULL BEGIN "
+                    f"ALTER DATABASE {qdb} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; "
+                    f"DROP DATABASE {qdb}; "
+                    f"END",
+                    (self.database,),
+                )
+        finally:
+            conn_master.close()
 
     def record_quiz_attempt(
         self,
@@ -76,38 +123,50 @@ class ProgressStore:
         now = _dt.datetime.now().isoformat(timespec="seconds")
         conn = self._connect()
         try:
-            cur = conn.execute(
-                "INSERT INTO quiz_attempts "
-                "(mode, category, total_questions, correct_answers, score_pct, duration_sec, details_json, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (mode, category, total_questions, correct_answers, score_pct, duration_sec, json.dumps(details), now),
-            )
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO dbo.quiz_attempts "
+                    "(mode, category, total_questions, correct_answers, score_pct, duration_sec, details_json, created_at) "
+                    "OUTPUT INSERTED.id "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                    (mode, category, total_questions, correct_answers, score_pct, duration_sec, json.dumps(details), now),
+                )
+                row = cur.fetchone()
             conn.commit()
-            return int(cur.lastrowid)
+            return int(row[0])
         finally:
             conn.close()
 
     def record_sql_attempt(self, challenge_id: str, passed: bool, sql_text: str) -> None:
+        self._upsert_challenge("dbo.sql_challenge_progress", challenge_id, passed, sql_text)
+
+    def record_arena_attempt(self, challenge_id: str, passed: bool, sql_text: str) -> None:
+        self._upsert_challenge("dbo.sql_arena_progress", challenge_id, passed, sql_text)
+
+    def _upsert_challenge(self, table_name: str, challenge_id: str, passed: bool, sql_text: str) -> None:
         now = _dt.datetime.now().isoformat(timespec="seconds")
         conn = self._connect()
         try:
-            row = conn.execute(
-                "SELECT solved, attempts, solved_at FROM sql_challenge_progress WHERE challenge_id = ?",
-                (challenge_id,),
-            ).fetchone()
-            if row:
-                new_solved = 1 if (row["solved"] or passed) else 0
-                solved_at = row["solved_at"] or (now if passed else None)
-                conn.execute(
-                    "UPDATE sql_challenge_progress SET solved=?, attempts=?, last_sql=?, solved_at=? WHERE challenge_id=?",
-                    (new_solved, row["attempts"] + 1, sql_text, solved_at, challenge_id),
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"SELECT solved, attempts, solved_at FROM {table_name} WHERE challenge_id = %s",
+                    (challenge_id,),
                 )
-            else:
-                conn.execute(
-                    "INSERT INTO sql_challenge_progress (challenge_id, solved, attempts, last_sql, solved_at) "
-                    "VALUES (?, ?, 1, ?, ?)",
-                    (challenge_id, 1 if passed else 0, sql_text, now if passed else None),
-                )
+                row = cur.fetchone()
+                if row:
+                    new_solved = 1 if (row[0] or passed) else 0
+                    solved_at = row[2] or (now if passed else None)
+                    cur.execute(
+                        f"UPDATE {table_name} SET solved = %s, attempts = %s, last_sql = %s, solved_at = %s "
+                        f"WHERE challenge_id = %s",
+                        (new_solved, int(row[1]) + 1, sql_text, solved_at, challenge_id),
+                    )
+                else:
+                    cur.execute(
+                        f"INSERT INTO {table_name} (challenge_id, solved, attempts, last_sql, solved_at) "
+                        f"VALUES (%s, %s, 1, %s, %s)",
+                        (challenge_id, 1 if passed else 0, sql_text, now if passed else None),
+                    )
             conn.commit()
         finally:
             conn.close()
@@ -116,47 +175,26 @@ class ProgressStore:
         now = _dt.datetime.now().isoformat(timespec="seconds")
         conn = self._connect()
         try:
-            row = conn.execute(
-                "SELECT solved, attempts, solved_at FROM api_mission_progress WHERE mission_id = ?",
-                (mission_id,),
-            ).fetchone()
-            if row:
-                new_solved = 1 if (row["solved"] or passed) else 0
-                solved_at = row["solved_at"] or (now if passed else None)
-                conn.execute(
-                    "UPDATE api_mission_progress SET solved=?, attempts=?, solved_at=? WHERE mission_id=?",
-                    (new_solved, row["attempts"] + 1, solved_at, mission_id),
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT solved, attempts, solved_at FROM dbo.api_mission_progress WHERE mission_id = %s",
+                    (mission_id,),
                 )
-            else:
-                conn.execute(
-                    "INSERT INTO api_mission_progress (mission_id, solved, attempts, solved_at) VALUES (?, ?, 1, ?)",
-                    (mission_id, 1 if passed else 0, now if passed else None),
-                )
-            conn.commit()
-        finally:
-            conn.close()
-
-    def record_arena_attempt(self, challenge_id: str, passed: bool, sql_text: str) -> None:
-        now = _dt.datetime.now().isoformat(timespec="seconds")
-        conn = self._connect()
-        try:
-            row = conn.execute(
-                "SELECT solved, attempts, solved_at FROM sql_arena_progress WHERE challenge_id = ?",
-                (challenge_id,),
-            ).fetchone()
-            if row:
-                new_solved = 1 if (row["solved"] or passed) else 0
-                solved_at = row["solved_at"] or (now if passed else None)
-                conn.execute(
-                    "UPDATE sql_arena_progress SET solved=?, attempts=?, last_sql=?, solved_at=? WHERE challenge_id=?",
-                    (new_solved, row["attempts"] + 1, sql_text, solved_at, challenge_id),
-                )
-            else:
-                conn.execute(
-                    "INSERT INTO sql_arena_progress (challenge_id, solved, attempts, last_sql, solved_at) "
-                    "VALUES (?, ?, 1, ?, ?)",
-                    (challenge_id, 1 if passed else 0, sql_text, now if passed else None),
-                )
+                row = cur.fetchone()
+                if row:
+                    new_solved = 1 if (row[0] or passed) else 0
+                    solved_at = row[2] or (now if passed else None)
+                    cur.execute(
+                        "UPDATE dbo.api_mission_progress SET solved = %s, attempts = %s, solved_at = %s "
+                        "WHERE mission_id = %s",
+                        (new_solved, int(row[1]) + 1, solved_at, mission_id),
+                    )
+                else:
+                    cur.execute(
+                        "INSERT INTO dbo.api_mission_progress (mission_id, solved, attempts, solved_at) "
+                        "VALUES (%s, %s, 1, %s)",
+                        (mission_id, 1 if passed else 0, now if passed else None),
+                    )
             conn.commit()
         finally:
             conn.close()
@@ -164,17 +202,33 @@ class ProgressStore:
     def get_summary(self, total_sql: int, total_api: int, total_arena: int = 0) -> dict[str, Any]:
         conn = self._connect()
         try:
-            quiz_rows = conn.execute(
-                "SELECT id, mode, category, total_questions, correct_answers, score_pct, duration_sec, created_at "
-                "FROM quiz_attempts ORDER BY id DESC LIMIT 20"
-            ).fetchall()
-            sql_rows = conn.execute("SELECT challenge_id, solved, attempts, solved_at FROM sql_challenge_progress").fetchall()
-            arena_rows = conn.execute("SELECT challenge_id, solved, attempts, solved_at FROM sql_arena_progress").fetchall()
-            api_rows = conn.execute("SELECT mission_id, solved, attempts, solved_at FROM api_mission_progress").fetchall()
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT TOP (20) id, mode, category, total_questions, correct_answers, score_pct, duration_sec, created_at "
+                    "FROM dbo.quiz_attempts ORDER BY id DESC"
+                )
+                quiz_rows = [
+                    {
+                        "id": int(r[0]),
+                        "mode": r[1],
+                        "category": r[2],
+                        "total_questions": int(r[3]),
+                        "correct_answers": int(r[4]),
+                        "score_pct": float(r[5]),
+                        "duration_sec": int(r[6]),
+                        "created_at": r[7],
+                    }
+                    for r in cur.fetchall()
+                ]
+                cur.execute("SELECT challenge_id, solved FROM dbo.sql_challenge_progress")
+                sql_solved = [r[0] for r in cur.fetchall() if r[1]]
 
-            sql_solved = [r["challenge_id"] for r in sql_rows if r["solved"]]
-            arena_solved = [r["challenge_id"] for r in arena_rows if r["solved"]]
-            api_solved = [r["mission_id"] for r in api_rows if r["solved"]]
+                cur.execute("SELECT challenge_id, solved FROM dbo.sql_arena_progress")
+                arena_solved = [r[0] for r in cur.fetchall() if r[1]]
+
+                cur.execute("SELECT mission_id, solved FROM dbo.api_mission_progress")
+                api_solved = [r[0] for r in cur.fetchall() if r[1]]
+
             avg_score = (
                 round(sum(r["score_pct"] for r in quiz_rows) / len(quiz_rows), 1)
                 if quiz_rows
@@ -183,7 +237,7 @@ class ProgressStore:
             return {
                 "quiz_attempts_count": len(quiz_rows),
                 "quiz_avg_score": avg_score,
-                "recent_quizzes": [dict(r) for r in quiz_rows],
+                "recent_quizzes": quiz_rows,
                 "sql_solved_ids": sql_solved,
                 "sql_solved_count": len(sql_solved),
                 "sql_total": total_sql,
@@ -200,10 +254,11 @@ class ProgressStore:
     def reset_progress(self) -> None:
         conn = self._connect()
         try:
-            conn.execute("DELETE FROM quiz_attempts")
-            conn.execute("DELETE FROM sql_challenge_progress")
-            conn.execute("DELETE FROM sql_arena_progress")
-            conn.execute("DELETE FROM api_mission_progress")
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM dbo.quiz_attempts")
+                cur.execute("DELETE FROM dbo.sql_challenge_progress")
+                cur.execute("DELETE FROM dbo.sql_arena_progress")
+                cur.execute("DELETE FROM dbo.api_mission_progress")
             conn.commit()
         finally:
             conn.close()

@@ -1,0 +1,27 @@
+services:
+  sqlserver2022:
+    image: ${MSSQL_IMAGE:-mcr.microsoft.com/mssql/server:2022-latest}
+    container_name: ${MSSQL_CONTAINER_NAME:-simulado-sqlserver2022}
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Developer"
+      MSSQL_SA_PASSWORD: "${MSSQL_PASSWORD:-SqlLab@2026Strong!}"
+    ports:
+      - "${MSSQL_PORT:-1433}:1433"
+    volumes:
+      - simulado_mssql2022_data:/var/opt/mssql
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$${MSSQL_SA_PASSWORD}\" -C -Q 'SELECT 1' || /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P \"$${MSSQL_SA_PASSWORD}\" -Q 'SELECT 1'"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+volumes:
+  simulado_mssql2022_data:
+    name: ${MSSQL_VOLUME_NAME:-simulado_mssql2022_data}

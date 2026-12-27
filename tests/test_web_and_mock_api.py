@@ -10,17 +10,30 @@ import unittest
 from unittest import mock
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any
 
+from simulado.db_lab import SqlLabEngine
+from simulado.db_progress import ProgressStore
+from simulado.distro import SqlServerConfig
 from simulado.server import create_server
 
 
 class TestWebAndMockApi(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls._tmpdir = tempfile.TemporaryDirectory()
-        cls.server = create_server(host="127.0.0.1", port=0, data_dir=Path(cls._tmpdir.name), verbose=False)
+        cls.cfg = SqlServerConfig.from_env()
+        cls.lab_db = f"SimuladoWebLab_{uuid.uuid4().hex[:8]}"
+        cls.prog_db = f"SimuladoWebProg_{uuid.uuid4().hex[:8]}"
+        cls.server = create_server(
+            host="127.0.0.1",
+            port=0,
+            config=cls.cfg,
+            lab_db=cls.lab_db,
+            progress_db=cls.prog_db,
+            verbose=False,
+        )
         cls.port = cls.server.server_address[1]
         cls.base_url = f"http://127.0.0.1:{cls.port}"
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
@@ -30,7 +43,8 @@ class TestWebAndMockApi(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls.server.shutdown()
         cls.server.server_close()
-        cls._tmpdir.cleanup()
+        SqlLabEngine(cls.cfg, database=cls.lab_db, ensure_exists=False).drop_database()
+        ProgressStore(cls.cfg, database=cls.prog_db).drop_database()
 
     def setUp(self) -> None:
         self.request("POST", "/api/mock-api/reset")
@@ -64,7 +78,7 @@ class TestWebAndMockApi(unittest.TestCase):
     def test_frontend_routes_and_health(self) -> None:
         st, _, html = self.request("GET", "/")
         self.assertEqual(st, 200)
-        self.assertIn("Simulado Técnico: SQL Server & API", html)
+        self.assertIn("Simulado Técnico: SQL Server 2022 & API", html)
         for sidebar_id in ("study", "sql-lab", "sql-arena", "api-lab"):
             self.assertIn(f'data-sidebar-id="{sidebar_id}"', html)
             self.assertIn(f'data-sidebar-toggle="{sidebar_id}"', html)
@@ -83,14 +97,21 @@ class TestWebAndMockApi(unittest.TestCase):
         self.assertEqual(st_h, 200)
         data = json.loads(body)
         self.assertEqual(data["status"], "ok")
+        self.assertIn("SQL Server 2022", data["engine"])
+        self.assertIn("distro", data)
         self.assertEqual(data["questions"], 38)
         self.assertEqual(data["sql_challenges"], 18)
         self.assertEqual(data["api_missions"], 8)
 
+        st_env, _, env_body = self.request("GET", "/api/environment")
+        self.assertEqual(st_env, 200)
+        env_data = json.loads(env_body)
+        self.assertIn("SQL Server 2022", env_data["engine"])
+
         st_sg, _, sg_body = self.request("GET", "/api/study-guides")
         self.assertEqual(st_sg, 200)
         guides = json.loads(sg_body)["guides"]
-        self.assertEqual(len(guides), 5)
+        self.assertEqual(len(guides), 6)
         self.assertEqual(guides[0]["id"], "00-aquecimento-sql-do-zero")
         self.assertEqual(guides[0]["expected_audio"], "estudo/audio/00-aquecimento-sql-do-zero.mp3")
         self.assertTrue(all(g["markdown"].strip() and g["title"].strip() for g in guides))
@@ -125,14 +146,34 @@ class TestWebAndMockApi(unittest.TestCase):
             body={
                 "challenge_id": "sql-08",
                 "sql": (
+                    "/* teste com comentário de bloco */\n"
                     "SELECT PedidoId, DataPedido, ValorTotal FROM Pedidos "
                     "WHERE DataPedido >= '2026-01-01' AND DataPedido < '2027-01-01' AND Status = 'PAGO' "
-                    "ORDER BY DataPedido, PedidoId"
+                    "ORDER BY DataPedido, PedidoId;"
                 ),
             },
         )
         self.assertEqual(st2, 200)
         self.assertTrue(json.loads(body2)["passed"])
+
+        st3, _, body3 = self.request(
+            "POST",
+            "/api/sql/execute",
+            body={
+                "sql": (
+                    "SELECT c.ClienteId, c.Nome FROM Clientes c;\n"
+                    "-- LEFT JOIN Pedidos p ON c.ClienteId = p.ClienteId;\n"
+                    "/* segunda query */\n"
+                    "SELECT TOP 2 PedidoId FROM Pedidos ORDER BY PedidoId;"
+                )
+            },
+        )
+        self.assertEqual(st3, 200)
+        exec_res = json.loads(body3)
+        self.assertTrue(exec_res["ok"])
+        self.assertEqual(exec_res["statement_count"], 2)
+        self.assertEqual(exec_res["results"][0]["row_count"], 10)
+        self.assertEqual(exec_res["results"][1]["row_count"], 2)
 
     def test_mock_api_auth_401_403_and_201(self) -> None:
         # Missing auth -> 401

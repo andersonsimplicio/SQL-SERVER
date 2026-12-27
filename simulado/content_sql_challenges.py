@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from simulado.db_lab import SqlLabEngine
+from simulado.db_lab import SqlLabEngine, strip_sql_comments
 
 
 SQL_CHALLENGES: list[dict[str, Any]] = [
@@ -625,7 +625,7 @@ def check_challenge(engine: SqlLabEngine, challenge_id: str, user_sql: str) -> d
     if not challenge:
         return {"ok": False, "passed": False, "error": f"Desafio `{challenge_id}` não encontrado."}
 
-    user_res = engine.execute_query(user_sql)
+    user_res = engine.execute_query(user_sql, readonly=True)
     if not user_res.get("ok"):
         return {
             "ok": True,
@@ -634,14 +634,21 @@ def check_challenge(engine: SqlLabEngine, challenge_id: str, user_sql: str) -> d
             "execution": user_res,
         }
 
-    expected_res = engine.execute_query(challenge["solution_sql"])
+    expected_res = engine.execute_query(challenge["solution_sql"], readonly=True)
     if not expected_res.get("ok"):
-        return {"ok": False, "passed": False, "error": "Falha interna ao validar gabarito."}
+        return {
+            "ok": True,
+            "passed": False,
+            "feedback": (
+                "Não foi possível validar o gabarito porque uma tabela padrão do laboratório foi alterada ou removida "
+                "durante os testes livres. Clique em **Resetar DB** para restaurar o banco original e valide novamente."
+            ),
+            "execution": user_res,
+        }
 
     # 1. Check constraints (SARGability / SQL idioms)
     constraints = challenge.get("constraints") or {}
-    cleaned_sql = re.sub(r"--[^\n]*", "", user_sql)
-    cleaned_sql = re.sub(r"/\*[\s\S]*?\*/", "", cleaned_sql)
+    cleaned_sql = strip_sql_comments(user_sql)
 
     forbid_rx = constraints.get("forbid_regex")
     if forbid_rx and re.search(forbid_rx, cleaned_sql, re.IGNORECASE):

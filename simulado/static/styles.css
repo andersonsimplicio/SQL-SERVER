@@ -356,6 +356,47 @@ tr:hover td { background: rgba(255, 255, 255, 0.02); }
 .plan-detail { font-family: var(--mono); font-size: 0.77rem; color: var(--muted); margin-top: 3px; }
 .findings-stack { margin-top: 10px; }
 
+/* Multi-statement SQL results */
+.sql-result-block {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: var(--bg);
+}
+.sql-result-block:last-child { margin-bottom: 0; }
+.sql-result-block-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.sql-result-block-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.sql-stmt-preview {
+  font-size: 0.76rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 420px;
+}
+.sql-plan-group { margin-bottom: 12px; }
+.sql-plan-group:last-child { margin-bottom: 0; }
+.sql-plan-group-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #93c5fd;
+  margin-bottom: 6px;
+}
+
 /* API Lab */
 .http-bar { display: grid; grid-template-columns: 120px 1fr auto; gap: 8px; margin-bottom: 14px; }
 @media (max-width: 680px) { .http-bar { grid-template-columns: 1fr; } }

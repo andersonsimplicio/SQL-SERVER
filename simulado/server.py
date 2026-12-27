@@ -19,6 +19,7 @@ from simulado.content_sql_arena import (
 from simulado.content_sql_challenges import SQL_CHALLENGES, check_challenge
 from simulado.db_lab import SqlLabEngine
 from simulado.db_progress import ProgressStore
+from simulado.distro import DistroProfile, SqlServerConfig, detect_distro, ensure_sqlserver_container
 from simulado.mock_api import API_MISSIONS, MockApiService, check_api_mission
 
 
@@ -60,13 +61,23 @@ def _load_study_guides() -> list[dict[str, Any]]:
 
 
 class SimuladoContext:
-    """Holds shared engines & state attached to the HTTP server instance."""
+    """Holds shared SQL Server 2022 engines & state attached to the HTTP server instance."""
 
-    def __init__(self, data_dir: str | Path) -> None:
-        self.data_dir = Path(data_dir)
-        self.data_dir.mkdir(parents=True, exist_ok=True)
-        self.sql_engine = SqlLabEngine(self.data_dir / "lab_sql.db")
-        self.progress = ProgressStore(self.data_dir / "study_progress.db")
+    def __init__(
+        self,
+        config: SqlServerConfig | None = None,
+        lab_db: str | None = None,
+        progress_db: str | None = None,
+        distro: DistroProfile | None = None,
+    ) -> None:
+        self.config = config or SqlServerConfig.from_env()
+        self.distro = distro or detect_distro(
+            preferred_engine=self.config.container_engine,
+            container_name=self.config.container_name,
+            image=self.config.image,
+        )
+        self.sql_engine = SqlLabEngine(self.config, database=lab_db or self.config.lab_db)
+        self.progress = ProgressStore(self.config, database=progress_db or self.config.progress_db)
         self.mock_api = MockApiService()
 
 
@@ -270,10 +281,28 @@ class SimuladoHandler(BaseHTTPRequestHandler):
                 200,
                 {
                     "status": "ok",
+                    "engine": ctx.sql_engine.get_server_version(),
+                    "database": ctx.sql_engine.database,
+                    "progress_database": ctx.progress.database,
+                    "distro": ctx.distro.to_dict(),
                     "questions": len(QUESTIONS),
                     "sql_challenges": len(SQL_CHALLENGES),
                     "sql_arena_challenges": len(SQL_ARENA_CHALLENGES),
                     "api_missions": len(API_MISSIONS),
+                },
+            )
+            return
+
+        if path == "/api/environment":
+            self._send_json(
+                200,
+                {
+                    "engine": ctx.sql_engine.get_server_version(),
+                    "host": ctx.config.host,
+                    "port": ctx.config.port,
+                    "lab_db": ctx.sql_engine.database,
+                    "progress_db": ctx.progress.database,
+                    "distro": ctx.distro.to_dict(),
                 },
             )
             return
@@ -404,7 +433,7 @@ class SimuladoHandler(BaseHTTPRequestHandler):
 
         if path == "/api/sql/reset":
             ctx.sql_engine.reset()
-            self._send_json(200, {"ok": True, "message": "Banco SQLite do laboratório restaurado com sucesso."})
+            self._send_json(200, {"ok": True, "message": f"Banco SQL Server 2022 ({ctx.sql_engine.database}) restaurado com sucesso."})
             return
 
         if path == "/api/mock-api/reset":
@@ -472,8 +501,24 @@ class SimuladoHandler(BaseHTTPRequestHandler):
         self._send_json(405, {"error": "method_not_allowed"})
 
 
-def create_server(host: str = "127.0.0.1", port: int = 8000, data_dir: str | Path = "data", verbose: bool = True) -> SimuladoHTTPServer:
-    ctx = SimuladoContext(data_dir)
+def create_server(
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    config: SqlServerConfig | None = None,
+    lab_db: str | None = None,
+    progress_db: str | None = None,
+    auto_start_container: bool = False,
+    verbose: bool = True,
+) -> SimuladoHTTPServer:
+    cfg = config or SqlServerConfig.from_env()
+    distro = detect_distro(
+        preferred_engine=cfg.container_engine,
+        container_name=cfg.container_name,
+        image=cfg.image,
+    )
+    if auto_start_container:
+        ensure_sqlserver_container(cfg, distro=distro)
+    ctx = SimuladoContext(config=cfg, lab_db=lab_db, progress_db=progress_db, distro=distro)
     srv = SimuladoHTTPServer((host, port), ctx)
     srv.verbose = verbose  # type: ignore[attr-defined]
     return srv
