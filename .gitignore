@@ -38,6 +38,10 @@ data/
 !.env.example
 *.log
 
+# Scratch SQL files (mantém a pasta no Git, ignora rascunhos)
+sql/scratch/*
+!sql/scratch/.gitkeep
+
 # OS / Editor
 .DS_Store
 Thumbs.db
